@@ -1,33 +1,32 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene format=3 uid="uid://duib7u12imsbj"]
 
-[ext_resource type="Script" path="res://city/metric_city.gd" id="2"]
-[ext_resource type="Script" path="res://city/walker.gd" id="3"]
-
-[ext_resource type="Shader" path="res://city/pixel_filter.gdshader" id="4"]
-
-[ext_resource type="Shader" path="res://city/retro_sky.gdshader" id="5"]
-[ext_resource type="Script" path="res://city/sky_birds.gd" id="6"]
-
-[ext_resource type="Script" path="res://city/tram_line.gd" id="7"]
+[ext_resource type="Script" uid="uid://c1pi4ad7l56et" path="res://city/metric_city.gd" id="2"]
+[ext_resource type="Script" uid="uid://bes5t8mlhxw3q" path="res://city/walker.gd" id="3"]
+[ext_resource type="Shader" uid="uid://c6c2wv6u885gv" path="res://city/pixel_filter.gdshader" id="4"]
+[ext_resource type="Shader" uid="uid://c6dkfugn7ouip" path="res://city/retro_sky.gdshader" id="5"]
+[ext_resource type="Script" uid="uid://c26nv0sqy7jra" path="res://city/sky_birds.gd" id="6"]
+[ext_resource type="Script" uid="uid://b5wjscnkguv2k" path="res://city/tram_line.gd" id="7"]
+[ext_resource type="SystemFont" path="res://city/civic/street_font.tres" id="8"]
 
 [sub_resource type="ShaderMaterial" id="SkyMaterial"]
 shader = ExtResource("5")
+shader_parameter/sun_direction = Vector3(-0.53, 0.68, -0.51)
 
 [sub_resource type="Sky" id="Sky"]
-radiance_size = 2
-process_mode = 2
 sky_material = SubResource("SkyMaterial")
+process_mode = 2
+radiance_size = 2
 
 [sub_resource type="Environment" id="Environment"]
 background_mode = 2
 sky = SubResource("Sky")
 ambient_light_source = 3
-ambient_light_color = Color(0.65, 0.71, 0.82, 1)
-ambient_light_energy = 0.54
+ambient_light_color = Color(0.73, 0.81, 0.9, 1)
+ambient_light_energy = 0.59
 fog_enabled = true
-fog_light_color = Color(0.80, 0.68, 0.57, 1)
-fog_density = 0.00027
-fog_sky_affect = 0.25
+fog_light_color = Color(0.61, 0.68, 0.72, 1)
+fog_density = 0.00023
+fog_sky_affect = 0.19
 
 [sub_resource type="CapsuleShape3D" id="PersonCapsule"]
 radius = 0.31
@@ -35,47 +34,52 @@ height = 1.78
 
 [sub_resource type="ShaderMaterial" id="PixelFilterMaterial"]
 shader = ExtResource("4")
+shader_parameter/target_height = 416.0
+shader_parameter/strength = 0.9
 
-[node name="SarajevoCity" type="Node3D"]
+[sub_resource type="Theme" id="HudTheme"]
+default_font = ExtResource("8")
+default_font_size = 14
+Label/colors/font_color = Color(0.86, 0.81, 0.7, 1)
+
+[node name="SarajevoCity" type="Node3D" unique_id=1436879085]
 script = ExtResource("2")
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=713493927]
 environment = SubResource("Environment")
 
-[node name="EveningSun" type="DirectionalLight3D" parent="."]
-rotation_degrees = Vector3(-28, -120, 0)
-light_color = Color(1, 0.83, 0.64, 1)
-light_energy = 1.2
+[node name="EveningSun" type="DirectionalLight3D" parent="." unique_id=511455513]
+transform = Transform3D(-0.6946583, 0.49058864, -0.5260919, 0, 0.7313537, 0.6819984, 0.7193399, 0.4737558, -0.5080409, 0, 0, 0)
+light_color = Color(0.96, 0.97, 1, 1)
+light_energy = 0.98
 shadow_enabled = true
 directional_shadow_max_distance = 280.0
 
-[node name="TramLine3" type="Node3D" parent="."]
+[node name="TramLine3" type="Node3D" parent="." unique_id=633999901]
 script = ExtResource("7")
 
-[node name="Birds" type="Node3D" parent="."]
+[node name="Birds" type="Node3D" parent="." unique_id=247422105]
 script = ExtResource("6")
 
-[node name="Player" type="CharacterBody3D" parent="."]
-position = Vector3(108, 1.0, 52)
-rotation_degrees = Vector3(0, -76, 0)
+[node name="Player" type="CharacterBody3D" parent="." unique_id=568855786]
+transform = Transform3D(0.2419219, 0, -0.9702957, 0, 1, 0, 0.9702957, 0, 0.2419219, 108, 1, 52)
 floor_snap_length = 0.3
 script = ExtResource("3")
 fall_limit = -125.0
 
-[node name="Capsule" type="CollisionShape3D" parent="Player"]
-position = Vector3(0, 0.89, 0)
+[node name="Capsule" type="CollisionShape3D" parent="Player" unique_id=680379942]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.89, 0)
 shape = SubResource("PersonCapsule")
 
-[node name="Eyes" type="Camera3D" parent="Player"]
-position = Vector3(0, 1.64, 0)
+[node name="Eyes" type="Camera3D" parent="Player" unique_id=1938211703]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.64, 0)
 current = true
 near = 0.06
 far = 4500.0
 
-[node name="PixelFilter" type="CanvasLayer" parent="."]
-layer = 1
+[node name="PixelFilter" type="CanvasLayer" parent="." unique_id=1453816938]
 
-[node name="WorldEffect" type="ColorRect" parent="PixelFilter"]
+[node name="WorldEffect" type="ColorRect" parent="PixelFilter" unique_id=68563683]
 material = SubResource("PixelFilterMaterial")
 anchors_preset = 15
 anchor_right = 1.0
@@ -84,37 +88,48 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="Controls" type="CanvasLayer" parent="."]
+[node name="Controls" type="CanvasLayer" parent="." unique_id=1786274215]
 layer = 2
 
-[node name="Guide" type="VBoxContainer" parent="Controls"]
+[node name="Guide" type="VBoxContainer" parent="Controls" unique_id=1951446393]
 offset_left = 20.0
 offset_top = 18.0
 mouse_filter = 2
+theme = SubResource("HudTheme")
 theme_override_constants/separation = 7
 
-[node name="Hint" type="Label" parent="Controls/Guide"]
+[node name="Hint" type="Label" parent="Controls/Guide" unique_id=1683237290]
 layout_mode = 2
-theme_override_colors/font_shadow_color = Color(0.05, 0.04, 0.03, 0.95)
+theme_override_colors/font_shadow_color = Color(0.09, 0.075, 0.055, 0.77)
 theme_override_constants/shadow_offset_x = 1
 theme_override_constants/shadow_offset_y = 2
-text = "WASD  Walk    Mouse  Look    Shift  Run    Space  Jump / Swim up    Esc  Release mouse\n/  Toggle flight    Q / E  Down / Up    Shift  Fly faster"
+text = "WASD  Walk    Mouse  Look    Shift  Run    Space  Jump / Swim up    Esc  Release mouse
+/  Toggle flight    Q / E  Down / Up    Shift  Fly faster
+1–3  Select slot    Hold middle mouse + drag / scroll"
 
-[node name="Attribution" type="Label" parent="Controls"]
+[node name="Location" type="Label" parent="Controls/Guide" unique_id=818501962]
+layout_mode = 2
+theme_override_colors/font_shadow_color = Color(0.09, 0.075, 0.055, 0.77)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 2
+
+[node name="Tram" type="Label" parent="Controls/Guide" unique_id=1049393008]
+visible = false
+layout_mode = 2
+theme_override_colors/font_shadow_color = Color(0.09, 0.075, 0.055, 0.77)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 2
+
+[node name="Attribution" type="Label" parent="Controls" unique_id=1217120446]
+anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = 20.0
 offset_top = -34.0
 offset_bottom = -10.0
-theme_override_colors/font_shadow_color = Color(0.05, 0.04, 0.03, 0.95)
+theme = SubResource("HudTheme")
+theme_override_colors/font_shadow_color = Color(0.09, 0.075, 0.055, 0.77)
 theme_override_constants/shadow_offset_x = 1
 theme_override_constants/shadow_offset_y = 2
-theme_override_font_sizes/font_size = 12
+theme_override_font_sizes/font_size = 11
 text = "Map data © OpenStreetMap contributors  ·  Modified Copernicus DEM GLO-30"
-
-
-[node name="Location" type="Label" parent="Controls/Guide"]
-layout_mode = 2
-theme_override_colors/font_shadow_color = Color(0.05, 0.04, 0.03, 0.95)
-theme_override_constants/shadow_offset_x = 1
-theme_override_constants/shadow_offset_y = 2

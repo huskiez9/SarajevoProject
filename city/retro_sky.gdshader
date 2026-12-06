@@ -1,6 +1,6 @@
 shader_type sky;
 
-uniform vec3 sun_direction = vec3(-0.764, 0.469, -0.441);
+uniform vec3 sun_direction = vec3(-0.53, 0.68, -0.51);
 
 float hash_cell(vec2 cell) {
 	vec3 p = fract(vec3(cell.xyx) * .1031);
@@ -24,19 +24,19 @@ void sky() {
 	float phi = pixel.y * PI;
 	vec3 view = normalize(vec3(-sin(theta) * sin(phi), cos(phi), -cos(theta) * sin(phi)));
 	float height = max(view.y, 0.0);
-	vec3 horizon = vec3(.72, .50, .38);
-	vec3 upper = vec3(.19, .35, .52);
+	vec3 horizon = vec3(.61, .68, .72);
+	vec3 upper = vec3(.28, .41, .52);
 	vec3 daylight = mix(horizon, upper, pow(height, .59));
 	float facing_sun = clamp(dot(view, normalize(sun_direction)), 0.0, 1.0);
 	float sun_disk = smoothstep(.99971, .99983, facing_sun);
-	vec3 glow = vec3(.64, .28, .08) * pow(facing_sun, 24.0);
+	vec3 glow = vec3(.13, .14, .15) * pow(facing_sun, 32.0);
 	vec3 shade = daylight + glow;
 	float breeze = AT_CUBEMAP_PASS ? 0.0 : TIME * .009;
 	vec2 drift = view.xz * (3.1 / max(view.y + .37, .26)) + vec2(breeze, breeze * .36);
 	float cloud = haze_noise(drift) * .61 + haze_noise(drift * 2.1) * .25 + haze_noise(drift * 5.4) * .14;
-	float billow = smoothstep(.54, .67, cloud) * smoothstep(.026, .22, height);
-	vec3 cloud_shadow = vec3(.58,.51,.55);
-	vec3 cloud_light = vec3(.90,.76,.65) + glow * .25;
-	shade = mix(shade, mix(cloud_shadow, cloud_light, smoothstep(.56,.73,cloud)), billow*.78);
-	COLOR = shade + sun_disk * vec3(1.28, .94, .46) * (1.0 - billow*.65);
+	float billow = smoothstep(.39, .61, cloud) * smoothstep(.026, .22, height);
+	vec3 cloud_shadow = vec3(.46,.52,.59);
+	vec3 cloud_light = vec3(.85,.88,.89) + glow * .25;
+	shade = mix(shade, mix(cloud_shadow, cloud_light, smoothstep(.56,.73,cloud)), billow*.91);
+	COLOR = shade + sun_disk * vec3(.54, .56, .55) * (1.0 - billow*.65);
 }

@@ -1,14 +1,14 @@
 shader_type spatial;
 
-uniform sampler2D material_tile : source_color, filter_nearest_mipmap, repeat_enable;
-uniform sampler2D facade_panel : source_color, filter_nearest_mipmap, repeat_enable;
-uniform sampler2D upper_facade_panel : source_color, filter_nearest_mipmap, repeat_enable;
-uniform sampler2D detail_tile : source_color, filter_nearest_mipmap, repeat_enable;
+uniform sampler2D material_tile : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
+uniform sampler2D facade_panel : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
+uniform sampler2D upper_facade_panel : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
+uniform sampler2D detail_tile : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
 uniform sampler2D region_map : filter_nearest, repeat_disable;
 uniform sampler2D ground_regions : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D stadium_wall : source_color, filter_nearest_mipmap, repeat_enable;
-uniform sampler2D stadium_cover : source_color, filter_nearest_mipmap, repeat_enable;
-uniform sampler2D timber_ochre : source_color, filter_nearest_mipmap, repeat_enable;
+uniform sampler2D stadium_wall : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
+uniform sampler2D stadium_cover : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
+uniform sampler2D timber_ochre : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
 uniform sampler2D house_colors : filter_nearest, repeat_disable;
 uniform bool use_house_colors = false;
 uniform int surface_role = 0;
@@ -19,11 +19,13 @@ uniform vec4 field_boxes[20];
 uniform vec4 field_axes[20];
 uniform float tile_size = 2.0;
 uniform int projection = 0;
+uniform vec3 material_color = vec3(1.0);
+uniform float material_glow = 0.0;
+uniform float window_density = 0.58;
 uniform int panel_style = 0;
-uniform bool large_variation = false;
+uniform bool period_facade = false;
 uniform int large_style_code = 0;
-uniform sampler2D large_style_map : filter_nearest, repeat_disable;
-uniform sampler2D carved_course : source_color, filter_nearest_mipmap, repeat_enable;
+uniform sampler2D carved_course : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
 uniform float roughness = 0.86;
 
 varying vec3 world_position;
@@ -64,8 +66,11 @@ vec3 field_detail(vec3 color, vec2 position, float aa) {
 		if (p.x > field.z || p.y > field.w) {
 			continue;
 		}
-		float dark_band = step(.5, fract((local.x + field.z) / 12.0));
-		color *= mix(.93, 1.07, dark_band);
+		float worn_turf = coarse_noise(position*.15) * .69 + coarse_noise(position*.72) * .31;
+		float goal_wear = (1.0 - smoothstep(1.0, 7.25, abs(p.x-bounds.x)))
+			* (1.0 - smoothstep(2.8, 6.5, p.y));
+		color *= mix(.87, 1.05, worn_turf);
+		color = mix(color, vec3(.37,.30,.20), goal_wear*.42);
 		float outline = chalk_line(max(p.x - bounds.x, p.y - bounds.y), aa);
 		float halfway = chalk_line(local.x, aa) * step(p.y, bounds.y);
 		float center_circle = chalk_line(length(local) - min(9.15, bounds.y * .27), aa);
@@ -74,7 +79,7 @@ vec3 field_detail(vec3 color, vec2 position, float aa) {
 		float penalty_box = chalk_line(max(abs(p.x - bounds.x + box_depth * .5) - box_depth * .5,
 			p.y - box_width), aa) * step(p.x, bounds.x);
 		float marking = max(max(outline, halfway), max(center_circle, penalty_box));
-		return mix(color, vec3(.72,.70,.59), marking * .88);
+		return mix(color, vec3(.70,.67,.55), marking * (.64 + worn_turf*.27));
 	}
 	return color;
 }
@@ -136,11 +141,16 @@ void fragment() {
 	float zone = round(district.r * 255.0 / 16.0);
 	bool stadium = district.g > .60;
 	float footprint = max(length(dFdx(plan)), length(dFdy(plan)));
+	// The Old Town district tint belongs on modeled paving, not the
+	// terrain between houses or behind garden walls.
+	bool paving_region = zone == 1.0 || zone == 8.0 || zone == 13.0;
+	bool unpaved_ground = surface_role == 1 && (zone == 0.0 || paving_region);
 	if (surface_role == 1 || surface_role == 5) {
-		if (zone == 0.0 && axes.y < .78 && surface_role == 1) {
-			zone = 7.0;
+		if (unpaved_ground) {
+			float exposed_slope = 1.0 - smoothstep(.56, .88, axes.y);
+			base = mix(base, region_texture(7.0, plan, footprint), exposed_slope * .66);
 		}
-		if (zone > 0.0) {
+		if (zone > 0.0 && !unpaved_ground) {
 			vec3 terrain = region_texture(zone, plan, footprint);
 			float mixing = surface_role == 1 ? .90 : .54;
 			if (zone == 11.0) {
@@ -157,21 +167,51 @@ void fragment() {
 		vec3 ochre = texture(timber_ochre, coords / 2.8).rgb;
 		base = mix(base, ochre, smoothstep(.45, .71, plaster) * .25);
 	}
-	float stain = coarse_noise(world_position.xz*.12 + world_position.y * .14);
-	float downspout = coarse_noise(coords * vec2(3.1,.26));
-	base *= .88 + .25 * stain;
-	int building_style = large_style_code;
-	if (large_variation && building_style == 0) {
-		vec2 inward = plan - world_normal.xz * 2.1;
-		vec2 region_uv = (inward + vec2(15360.0, 9216.0)) / vec2(24576.0, 18432.0);
-		building_style = int(round(texture(large_style_map, region_uv).r * 255.0 / 32.0));
+	float grass_mask = float(surface_role == 1 && (zone == 2.0 || zone == 3.0 || zone == 4.0));
+	float grass_grain = coarse_noise(plan * 2.8);
+	float grass_patches = coarse_noise(plan * .22 + vec2(21.0, 7.0));
+	vec3 grass_colors = mix(vec3(.70,.92,.73), vec3(1.00,1.11,.94), grass_patches);
+	base *= mix(vec3(1.0), grass_colors * (.90 + grass_grain * .18), grass_mask);
+	if (unpaved_ground) {
+		float hillside = smoothstep(51.0, 145.0, world_position.y);
+		float vegetation = coarse_noise(plan * .037) * .72 + coarse_noise(plan * .21) * .28;
+		float meadow = smoothstep(.22, .70, vegetation);
+		float sheltered = smoothstep(.39, .84, axes.y);
+		float outcrop = (1.0 - smoothstep(.57, .86, axes.y)) *
+			smoothstep(.48, .78, coarse_noise(plan * .083));
+		vec3 turf = region_texture(9.0, plan, footprint) * vec3(.89,1.06,.97);
+		base = mix(base, turf, meadow * sheltered * mix(.24, .82, hillside));
+		base = mix(base, region_texture(7.0, plan, footprint), hillside * outcrop * .53);
 	}
+	float stain = coarse_noise(world_position.xz*.12 + world_position.y * .14);
+	if (period_facade) {
+		float grade = max(UV.y, 0.0);
+		float row = fract((grade - .14) / .51);
+		float mortar = 1.0 - smoothstep(.024, .071, min(row, 1.0 - row));
+		float base_course = 1.0 - smoothstep(2.48, 2.72, grade);
+		float joint = 1.0 - smoothstep(.022, .059,
+			abs(fract(UV.x / 1.17 + floor(grade / .51) * .5) - .5));
+		base *= 1.0 - base_course * max(mortar * .26, joint * .12);
+		float belt = 1.0 - smoothstep(.045, .16, abs(grade - 3.0));
+		base *= 1.0 + .19 * belt;
+	}
+	if (surface_role == 2) {
+		float grade = max(UV.y, 0.0);
+		float weathering = coarse_noise(wall_coord * vec2(.62, .23));
+		float low_wall = (1.0 - smoothstep(.38, 2.15, grade)) * .16;
+		base *= 1.0 - low_wall * (.45 + weathering);
+	}
+	float downspout = coarse_noise(coords * vec2(3.1,.26));
+	base *= material_color * (.88 + .25 * stain);
+	int building_style = large_style_code;
 	if (panel_style != 0 && !stadium && building_style == 0) {
 		float story_height = panel_style == 3 ? 3.8 : (panel_style == 4 ? 2.72 : 3.05);
-		vec2 unit = vec2(UV.x/2.50, UV.y/story_height);
-		vec4 trim = texture(facade_panel, fract(unit));
+		vec2 unit = vec2(UV.x / 3.5, UV.y / story_height);
+		vec2 window_uv = fract(unit);
+		window_uv.x = (window_uv.x - .5) * 1.20 + .5;
+		vec4 trim = texture(facade_panel, window_uv);
 		if (panel_style == 4 && UV.y > story_height) {
-			trim = texture(upper_facade_panel, fract(unit));
+			trim = texture(upper_facade_panel, window_uv);
 			float per_bay = coarse_noise(vec2(floor(unit.x) + floor(plan.x * .11), floor(plan.y * .09)));
 			trim.a *= mix(.24, .89, step(.38, per_bay));
 		}
@@ -180,14 +220,11 @@ void fragment() {
 		base *= (.91 + downspout * .16) * (1.0 - shadows*.17) * weather;
 		float row = floor(unit.y);
 		float bay = floor(unit.x);
-		float gaps = coarse_noise(vec2(bay + floor(plan.x * .04), row + floor(plan.y * .05)));
-		float visual_weight = panel_style == 4 ? .82 : .89;
-		if (row >= 1.0) {
-			visual_weight *= mix(.36, 1.0, step(.31, gaps));
-		}
-		if (row == 0.0 && panel_style == 1 && gaps < .37) {
-			visual_weight *= .26;
-		}
+		float bay_pattern = coarse_noise(vec2(bay, row * 13.0 + float(panel_style) * 61.0));
+		float density = window_density - (row < 0.5 && panel_style == 1 ? .21 : 0.0);
+		float in_frame = step(0.0, window_uv.x) * step(window_uv.x, 1.0);
+		float present = period_facade ? step(.08, bay_pattern) : step(1.0 - density, bay_pattern);
+		float visual_weight = present * step(0.0, UV.y) * in_frame * .90;
 		base = mix(base, trim.rgb, trim.a * visual_weight);
 		if (panel_style == 2) {
 			float band = smoothstep(.075,.11,fract(unit.y)) * (1.0-smoothstep(.12,.145,fract(unit.y)));
@@ -197,12 +234,12 @@ void fragment() {
 	if (!stadium && building_style > 0) {
 		float level = max(UV.y, 0.0);
 		float pace = building_style == 1 ? 3.45 : (building_style == 3 ? 3.12 : 3.84);
-		vec2 bay_uv = vec2(UV.x / 3.18, level / pace);
+		vec2 bay_uv = vec2(UV.x / 3.5, level / pace);
 		float bay = floor(bay_uv.x);
 		float story = floor(bay_uv.y);
 		vec2 pos = fract(bay_uv);
 		vec3 tints[4] = vec3[4](vec3(1.15,1.09,.94),vec3(.91,1.02,1.10),
-			vec3(1.19,.99,.72),vec3(1.17,.91,.86));
+			vec3(1.07,1.00,.89),vec3(1.17,.91,.86));
 		base *= tints[clamp(building_style-1, 0, 3)];
 		float plinth = 1.0 - smoothstep(.75, .88, level);
 		base *= 1.0 - .34 * plinth;
@@ -213,7 +250,7 @@ void fragment() {
 		if (divider < 1.0 && story > .0) {
 			vec3 stone = texture(carved_course, pos * vec2(1.0,.5)).rgb;
 			base = mix(base, stone, bay_panel * mural_zone * (building_style == 3 ? .49 : .24));
-		} else if (story > .0 || divider > 1.0) {
+		} else if ((story > .0 || divider > 1.0) && coarse_noise(vec2(bay, story * 11.0)) > .43) {
 			base = mix(base, window.rgb, window.a * .75);
 		}
 		float course = 1.0 - smoothstep(.055, .13, abs(pos.y - .09));
@@ -228,6 +265,32 @@ void fragment() {
 		float shadow_course = .83 + .17 * smoothstep(.04, .28, fract(world_position.y / 1.32));
 		base = surface_role == 3 ? mix(terrace, cladding, .62) : terrace * shadow_course;
 	}
+	if (period_facade) {
+		float brightness = dot(base, vec3(.2126, .7152, .0722));
+		vec3 cool_stone = brightness * mix(vec3(.91,.94,.98), vec3(.90,.98,1.08), stain);
+		base = mix(base, cool_stone, .79) * .78;
+	}
+	// Place string courses between the baked window rows on upper storeys.
+	if (surface_role == 2 && !stadium && (panel_style > 0 || building_style > 0) && UV.y > 11.0) {
+		float storey = panel_style == 3 ? 3.8 : (panel_style == 4 ? 2.72 : 3.05);
+		if (building_style > 0) {
+			storey = building_style == 1 ? 3.45 : (building_style == 3 ? 3.12 : 3.84);
+		}
+		float level = UV.y / storey;
+		float wall_plane = dot(plan, normalize(world_normal.xz + vec2(.00001)));
+		float design = coarse_noise(vec2(floor(wall_plane * .11 + .5), 23.0));
+		float tiers = design < .45 ? 3.0 : 4.0;
+		float upper = smoothstep(11.0, 15.0, UV.y);
+		float line = fract((level - .13) / tiers + .5) - .5;
+		float aa = max(fwidth(level) / tiers, .002);
+		float molding = 1.0 - smoothstep(.015, .015 + aa, abs(line));
+		float shadow = 1.0 - smoothstep(.014, .014 + aa, abs(line - .031));
+		float tier = mod(floor(level / tiers), 3.0);
+		float pilaster = 1.0 - smoothstep(.058,.076,abs(fract(UV.x / 3.5)-.11));
+		vec3 tier_tint = tier < 1.0 ? vec3(.90,.94,.98) : (tier < 2.0 ? vec3(1.08,1.06,1.00) : vec3(.97,1.00,1.04));
+		base *= mix(vec3(1.0), tier_tint * (1.0 + .23*molding - .20*shadow + pilaster*.13*design), upper);
+	}
 	ALBEDO = base;
+	EMISSION = base * material_glow;
 	ROUGHNESS = roughness;
 }

@@ -12,6 +12,20 @@ var river_motion: RefCounted
 var flying := false
 var flight_toggle_requested := false
 var takeoff_position := Vector3.ZERO
+var tram: Node3D
+var tram_car := -1
+var tram_heading := 0.0
+var request_board := false
+var request_exit := false
+var tram_prompt := ""
+var called_stop := -1
+var stride_phase := 0.0
+var stride_strength := 0.0
+var sprinting := false
+var stride_speed := 0.0
+
+@onready var rest_eye_position: Vector3 = $Eyes.position
+@onready var rest_fov: float = $Eyes.fov
 
 @onready var eyes: Camera3D = $Eyes
 @onready var spawn: Vector3 = position
@@ -19,11 +33,29 @@ var takeoff_position := Vector3.ZERO
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
+func _process(delta: float) -> void:
+	var blend := 1.0 - exp(-delta * 9.0)
+	stride_strength = lerpf(stride_strength, clampf(stride_speed / WALK_SPEED, 0.0, 1.25), blend)
+	stride_phase = fmod(stride_phase + delta * stride_speed * 1.65, TAU)
+	var sway := sin(stride_phase) * stride_strength
+	var rise := cos(stride_phase * 2.0) * stride_strength
+	eyes.position = rest_eye_position + Vector3(.015 * sway, .024 * rise, 0)
+	eyes.fov = lerpf(eyes.fov, rest_fov + (4.0 if sprinting else 0.0), blend)
+
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		if event.physical_keycode == KEY_F and not flying and tram_car < 0:
+			request_board = true
+			get_viewport().set_input_as_handled()
+			return
+		if event.physical_keycode == KEY_SPACE and tram_car >= 0:
+			request_exit = true
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventKey and event.pressed and not event.echo and (
 			event.keycode in [KEY_SLASH, KEY_KP_DIVIDE] or event.physical_keycode == KEY_SLASH
 			or event.unicode == 47):
-		flight_toggle_requested = true
+		flight_toggle_requested = tram_car < 0
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ui_cancel"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -34,6 +66,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		eyes.rotation.x = clampf(eyes.rotation.x - event.relative.y * MOUSE_SENSITIVITY, -1.5, 1.5)
 
 func _physics_process(delta: float) -> void:
+	stride_speed = 0.0
+	sprinting = false
+	if _update_tram():
+		return
 	if flight_toggle_requested:
 		flight_toggle_requested = false
 		_toggle_flight()
@@ -67,8 +103,64 @@ func _physics_process(delta: float) -> void:
 	velocity.z = direction.z * speed
 	var was_grounded := is_on_floor()
 	move_and_slide()
+	if is_on_floor():
+		var actual := get_real_velocity()
+		stride_speed = Vector2(actual.x, actual.z).length()
+		sprinting = speed == RUN_SPEED and stride_speed > WALK_SPEED
 	if was_grounded and is_on_wall() and not direction.is_zero_approx() and velocity.y <= 0.0:
 		_step_over_curb(direction * speed * delta)
+
+func _update_tram() -> bool:
+	if not is_instance_valid(tram):
+		return false
+	if tram_car >= 0:
+		if request_exit:
+			var exit: Dictionary = tram.safe_exit(tram_car,self)
+			if not exit.is_empty():
+				global_position = exit.position
+				velocity = Vector3.UP*2.5
+				tram_car = -1
+				request_exit = false
+				tram_prompt = ""
+				reset_physics_interpolation()
+				return true
+		global_position = tram.ride_position(tram_car)
+		var heading: float = tram.ride_heading(tram_car)
+		rotate_y(wrapf(heading-tram_heading,-PI,PI))
+		tram_heading = heading
+		tram_prompt = "Waiting for a safe place to hop off" if request_exit else tram.ride_status(tram_car)
+		return true
+	if flying:
+		tram_prompt = ""
+		request_board = false
+		return false
+	var car: int = tram.boarding_car(global_position)
+	var stop: int = tram.waiting_stop(global_position)
+	if stop != called_stop:
+		called_stop = -1
+	if car >= 0:
+		tram_prompt = "F  Board tram 3"
+	elif stop >= 0:
+		tram_prompt = "Waiting for tram 3" if called_stop == stop else "F  Call tram 3"
+	else:
+		tram_prompt = ""
+	if not request_board:
+		return false
+	request_board = false
+	if car < 0:
+		if stop >= 0:
+			tram.call_tram(stop,global_position)
+			called_stop = stop
+		return false
+	called_stop = -1
+	tram_car = car
+	tram_heading = tram.ride_heading(car)
+	rotation.y = tram_heading
+	global_position = tram.ride_position(car)
+	velocity = Vector3.ZERO
+	reset_physics_interpolation()
+	tram_prompt = tram.ride_status(car)
+	return true
 
 func _movement_input() -> Vector3:
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:

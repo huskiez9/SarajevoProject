@@ -1,11 +1,17 @@
 extends Node3D
 
 const DISTRICT_PATH := "res://city/districts/"
+const NEIGHBORHOOD_PATH := "res://city/neighborhoods/"
 const SebiljModel := preload("res://city/sebilj.gd")
+const Plants := preload("res://city/civic/plants.gd")
+const Civic := preload("res://city/civic/landmarks.gd")
+const StreetAnimals := preload("res://city/civic/street_animals.gd")
+const Market := preload("res://city/civic/market.gd")
+const Minimap := preload("res://city/civic/minimap.gd")
 const Art := preload("res://city/art.gd")
 const RiverMotion := preload("res://city/river_motion.gd")
 const WATER_MATERIALS := ["MiljackaWater", "BosnaWater"]
-const DECORATION := ["Paint", "Water", "Door", "ChurchDoor", "MosqueDoor", "ShopGlass", "HistoricGlass", "StainedGlass", "Trim", "HallTrim", "DarkWood", "RoseGlass", "HallMedallion"]
+const DECORATION := ["Paint", "Water", "Door", "ChurchDoor", "MosqueDoor", "ShopGlass", "HistoricGlass", "StainedGlass", "RoseGlass", "HallMedallion", "BazaarDisplay", "ArcadeDisplay", "ApotekaDisplay", "ApotekaSign"]
 
 @onready var player: CharacterBody3D = $Player
 @onready var location_hint: Label = $Controls/Guide/Location
@@ -15,9 +21,21 @@ var materials: Dictionary = {}
 var destinations: Array
 var tile_size: int
 var center := Vector2i(100000, 100000)
+var understory: Dictionary = {}
+var neighborhoods: Dictionary = {}
 var loading_queue: Array[Vector2i] = []
+var tree_sources: Dictionary = {}
+var solid_trees: Dictionary = {}
+var tree_collision := StaticBody3D.new()
+var last_tree_refresh := Vector3(INF,INF,INF)
 
 func _ready() -> void:
+	var plant_file := "res://city/urban_plants.json"
+	if FileAccess.file_exists(plant_file):
+		understory = JSON.parse_string(FileAccess.get_file_as_string(plant_file))
+	var neighborhood_file := "res://city/neighborhoods.json"
+	if FileAccess.file_exists(neighborhood_file):
+		neighborhoods = JSON.parse_string(FileAccess.get_file_as_string(neighborhood_file))
 	var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://city/districts.json"))
 	tile_size = int(info["tile_size"])
 	destinations = info["landmarks"]
@@ -38,6 +56,22 @@ func _ready() -> void:
 	player.rotation.y = spawn[3]
 	player.spawn = player.position
 	_update_districts(_tile_at(player.position))
+	add_child(Civic.new())
+	var animals := StreetAnimals.new()
+	animals.player = player
+	add_child(animals)
+	var market := Market.new()
+	market.player = player
+	market.guide = $Controls/Guide
+	add_child(market)
+	var minimap := Minimap.new()
+	minimap.player = player
+	$Controls.add_child(minimap)
+	$Controls.add_child(preload("res://city/civic/hotbar.gd").new())
+	player.tram = $TramLine3
+	player.collision_mask |= 4
+	tree_collision.name = "NearbyTreeCollisions"
+	add_child(tree_collision)
 	for entry: Array in destinations:
 		if str(entry[0]).to_lower() == "sebilj":
 			var fountain := SebiljModel.new()
@@ -48,8 +82,12 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	var current := _tile_at(player.position)
+	$Controls/Guide/Tram.text = player.tram_prompt
+	$Controls/Guide/Tram.visible = not player.tram_prompt.is_empty()
 	if current != center:
 		_update_districts(current)
+	if player.position.distance_squared_to(last_tree_refresh) > 25.0:
+		_update_tree_collision(current)
 	if not loading_queue.is_empty():
 		_load_district(loading_queue.pop_front(), false)
 	if Engine.get_process_frames() % 20 == 0:
@@ -66,6 +104,7 @@ func _update_districts(current: Vector2i) -> void:
 		if absi(distance.x) > 2 or absi(distance.y) > 2:
 			loaded[coord].queue_free()
 			loaded.erase(coord)
+			tree_sources.erase(coord)
 	for x in range(-2, 3):
 		for z in range(-2, 3):
 			var coord := center + Vector2i(x, z)
@@ -76,27 +115,48 @@ func _update_districts(current: Vector2i) -> void:
 			elif not loaded.has(coord):
 				loading_queue.append(coord)
 
+func _district_mesh(path: String) -> MeshInstance3D:
+	var scene := load(path) as PackedScene
+	var model := scene.instantiate()
+	var mesh := model.get_node("District") as MeshInstance3D
+	model.remove_child(mesh)
+	model.free()
+	for surface in mesh.mesh.get_surface_count():
+		var label := mesh.mesh.surface_get_material(surface).resource_name
+		mesh.set_surface_override_material(surface, materials[label])
+	return mesh
+
 func _load_district(coord: Vector2i, collidable: bool) -> void:
 	var district: MeshInstance3D
 	if loaded.has(coord):
 		district = loaded[coord]
 	else:
-		var base := DISTRICT_PATH + str(coord.x) + "_" + str(coord.y)
-		var scene := load(base + ".glb") as PackedScene
-		var model := scene.instantiate()
-		district = model.get_node("District") as MeshInstance3D
-		model.remove_child(district)
-		model.free()
-		district.name = "District_%s_%s" % [coord.x, coord.y]
-		for surface in district.mesh.get_surface_count():
-			var label := district.mesh.surface_get_material(surface).resource_name
-			district.set_surface_override_material(surface, materials[label])
+		var tile := "%s_%s" % [coord.x, coord.y]
+		var base := DISTRICT_PATH + tile
+		district = _district_mesh(base + ".glb")
+		district.name = "District_" + tile
 		add_child(district)
 		loaded[coord] = district
+		var rows: Array = []
 		if available[coord]:
-			_add_trees(district, base + ".json")
+			rows = JSON.parse_string(FileAccess.get_file_as_string(base + ".json"))
+		if neighborhoods.has(tile):
+			rows.append_array(neighborhoods[tile])
+			var overlay_path := NEIGHBORHOOD_PATH + tile + ".glb"
+			if ResourceLoader.exists(overlay_path):
+				var overlay := _district_mesh(overlay_path)
+				overlay.name = "OpenSpaces"
+				district.add_child(overlay)
+		if not rows.is_empty():
+			tree_sources[coord] = rows
+			_add_trees(district, rows)
+		if understory.has(tile):
+			Plants.understory(district, understory[tile])
 	if collidable and not district.has_node("WalkCollision"):
 		_add_collision(district)
+		var overlay := district.get_node_or_null("OpenSpaces") as MeshInstance3D
+		if overlay:
+			_add_collision(overlay)
 
 func _add_collision(district: MeshInstance3D) -> void:
 	var triangles := PackedVector3Array()
@@ -134,85 +194,40 @@ func _attach_collider(district: Node3D, label: String, faces: PackedVector3Array
 	body.add_child(collider)
 	district.add_child(body)
 
-func _add_trees(district: MeshInstance3D, path: String) -> void:
-	var trees: Array = JSON.parse_string(FileAccess.get_file_as_string(path))
-	var trunk := CylinderMesh.new()
-	trunk.radial_segments = 5
-	trunk.rings = 0
-	trunk.top_radius = .12
-	trunk.bottom_radius = .23
-	trunk.height = 1.0
-	var canopy := SphereMesh.new()
-	canopy.radial_segments = 8
-	canopy.rings = 4
-	canopy.radius = .5
-	canopy.height = 1.0
-	var crowns := [[], [], []]
-	for tree: Array in trees:
-		var species := posmod(hash(Vector2(tree[0], tree[2])), 10)
-		var shape := 0 if species < 5 else (1 if species < 8 else 2)
-		crowns[shape].append(tree)
-	var needle := CylinderMesh.new()
-	needle.radial_segments = 7
-	needle.rings = 0
-	needle.bottom_radius = .50
-	needle.top_radius = .055
-	needle.height = 1.0
-	_tree_batch(district, trees, trunk, -1)
-	_tree_batch(district, crowns[0], canopy, 0)
-	_tree_batch(district, crowns[1], canopy.duplicate() as PrimitiveMesh, 1)
-	_tree_batch(district, crowns[2], needle, 2)
+func _update_tree_collision(center_tile: Vector2i) -> void:
+	last_tree_refresh = player.position
+	var nearby: Dictionary = {}
+	for x in range(center_tile.x-1,center_tile.x+2):
+		for z in range(center_tile.y-1,center_tile.y+2):
+			for tree: Array in tree_sources.get(Vector2i(x,z), []):
+				var root := Vector3(tree[0],tree[1],tree[2])
+				if root.distance_squared_to(player.position) > 22.0*22.0:
+					continue
+				nearby[root] = true
+				if solid_trees.has(root):
+					continue
+				var height := clampf(tree[3],2.5,22.0)
+				var shape := CylinderShape3D.new()
+				shape.radius = clampf(height*.029,.12,.43)
+				shape.height = height*.42+.20
+				var collider := CollisionShape3D.new()
+				collider.shape = shape
+				collider.position = root + Vector3.UP*(height*.21-.10)
+				tree_collision.add_child(collider)
+				solid_trees[root] = collider
+	for root: Vector3 in solid_trees.keys():
+		if not nearby.has(root):
+			solid_trees[root].queue_free()
+			solid_trees.erase(root)
 
-func _tree_batch(district: MeshInstance3D, trees: Array, mesh: PrimitiveMesh, form: int) -> void:
-	if trees.is_empty():
-		return
-	var canopy := form >= 0
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.albedo_texture = Art.texture_file("leaf_detail" if canopy else "layered_bark")
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
-	mat.roughness = 1.0
-	mesh.material = mat
-	var batch := MultiMesh.new()
-	batch.transform_format = MultiMesh.TRANSFORM_3D
-	batch.use_colors = true
-	batch.mesh = mesh
-	var parts := 1 if form < 0 else (3 if form != 1 else 2)
-	batch.instance_count = trees.size() * parts
-	var palettes := [Color("#e3e8c7"), Color("#c8dfba"), Color("#e4c29a"), Color("#b5c993"), Color("#d9d8ac")]
-	for index in trees.size():
-		var tree: Array = trees[index]
-		var height := clampf(tree[3], 2.5, 22.0)
-		var seed := posmod(hash(Vector2(tree[0],tree[2])), 31)
-		var color: Color = palettes[seed % palettes.size()] if canopy else Color("#dccab7")
-		if form == 2:
-			color = Color("#b5c8ab").lerp(color, .31)
-		var position := Vector3(tree[0], tree[1], tree[2])
-		for part in parts:
-			var taper := 1.0 - float(part) * .18
-			var scaling := Vector3(1.16, height * .61, 1.16)
-			var offset := Vector3.UP * height * .29
-			match form:
-				0:
-					var angle := float(seed) * .67 + float(part) * 2.4
-					var satellite := float(part != 0)
-					var width := height * (.59 - satellite * .18)
-					scaling = Vector3(width, height * (.62 - satellite * .20), width)
-					offset = Vector3(cos(angle) * satellite * .22, .70 - .12 * satellite, sin(angle) * satellite * .22) * height
-				1:
-					scaling = Vector3(.27, .75, .25) * height * taper
-					offset = Vector3(.027 * float(part), .61 + .16 * float(part), .0) * height
-				2:
-					scaling = Vector3(.40, .48, .40) * height * taper
-					offset = Vector3.UP * (.49 + .17 * float(part)) * height
-			var id := index * parts + part
-			var yaw := Basis(Vector3.UP, float(seed) * .35)
-			batch.set_instance_transform(id, Transform3D(yaw.scaled_local(scaling), position + offset))
-			var brightness := .83 + float(seed) / 132.0 - float(part) * .036
-			batch.set_instance_color(id, Color(color.r * brightness, color.g * brightness, color.b * brightness))
-	var instance := MultiMeshInstance3D.new()
-	instance.multimesh = batch
-	district.add_child(instance)
+func _add_trees(district: MeshInstance3D, trees: Array) -> void:
+	var species := [[], [], []]
+	for tree: Array in trees:
+		var selection := posmod(hash(Vector2(tree[0], tree[2])), 10)
+		var form := 0 if selection < 5 else (1 if selection < 8 else 2)
+		species[form].append(tree)
+	for form in species.size():
+		Plants.trees(district, species[form], form)
 
 func _update_location() -> void:
 	var nearest := ""

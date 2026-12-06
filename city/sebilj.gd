@@ -9,16 +9,16 @@ func _ready() -> void:
 	var copper := Art.paint("Copper")
 	var bronze := Art.paint("Metal")
 	var fountain := Art.paint("Water")
-	_ring(3.16, 3.20, .19, Vector3(0, .055, 0), stone, 8, true)
+	_ring(3.16, 3.20, .52, Vector3(0, -.11, 0), stone, 8, true)
 	_ring(2.79, 2.83, .18, Vector3(0, .24, 0), stone)
-	_ring(1.82, 1.86, .59, Vector3(0, .62, 0), stone)
-	_ring(.84, .94, 1.40, Vector3(0, 1.36, 0), wood)
+	_ring(1.82, 1.86, .59, Vector3(0, .62, 0), stone, 8, true)
+	_ring(.84, .94, 1.40, Vector3(0, 1.36, 0), wood, 8, true)
 	for index in 8:
 		var angle := TAU * index / 8.0
 		var next_angle := TAU * (index + 1) / 8.0
 		var corner := Vector3(cos(angle), 0, sin(angle))
 		var other := Vector3(cos(next_angle), 0, sin(next_angle))
-		_ring(.092, .126, 2.19, corner * 1.23 + Vector3.UP * 1.51, wood)
+		_ring(.092, .126, 2.19, corner * 1.23 + Vector3.UP * 1.51, wood, 8, true)
 		_ring(.148, .151, .19, corner * 1.23 + Vector3.UP * 2.53, wood)
 		_ring(.138, .143, .12, corner * 1.23 + Vector3.UP * .62, bronze)
 		var a := corner * 1.21
@@ -33,7 +33,7 @@ func _ready() -> void:
 		if index in [1, 5]:
 			var direction := (corner + other).normalized()
 			var bowl := direction * 1.09
-			_ring(.46, .37, .17, bowl + Vector3.UP * .93, stone, 12)
+			_ring(.46, .37, .17, bowl + Vector3.UP * .93, stone, 12, true)
 			_ring(.39, .39, .018, bowl + Vector3.UP * 1.024, fountain, 12)
 			_beam(direction*.73 + Vector3.UP*1.37, direction*1.09 + Vector3.UP*1.37, .034, bronze)
 	_ring(1.67, 1.50, .29, Vector3(0, 2.64, 0), wood)
