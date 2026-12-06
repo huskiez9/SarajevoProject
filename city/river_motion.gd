@@ -2,9 +2,11 @@ extends RefCounted
 
 const WATER_LAYER := 2
 var flow_cells: Dictionary
+var tile_size: float
 
-func _init(sections: Dictionary) -> void:
+func _init(sections: Dictionary, district_tile_size: float = 1024.0) -> void:
 	flow_cells = sections
+	tile_size = district_tile_size
 
 func sample(body: CharacterBody3D) -> Dictionary:
 	var feet := body.global_position
@@ -17,7 +19,7 @@ func sample(body: CharacterBody3D) -> Dictionary:
 	var depth := float(hit.position.y) - feet.y
 	if depth <= .14:
 		return {}
-	var tile := Vector2i(floori(feet.x / 1024.0), floori(feet.z / 1024.0))
+	var tile := Vector2i(floori(feet.x / tile_size), floori(feet.z / tile_size))
 	var records: Array = flow_cells.get("%s_%s" % [tile.x, tile.y], [])
 	var nearest := 53.0 * 53.0
 	var current := Vector3.ZERO

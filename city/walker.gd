@@ -77,12 +77,6 @@ func _physics_process(delta: float) -> void:
 		_fly(delta)
 		return
 
-	if position.y < fall_limit:
-		position = spawn
-		velocity = Vector3.ZERO
-		reset_physics_interpolation()
-		return
-
 	var direction := basis * _movement_input().normalized()
 	if river_motion:
 		var water: Dictionary = river_motion.sample(self)
@@ -92,6 +86,12 @@ func _physics_process(delta: float) -> void:
 			if paddle and is_on_wall() and not direction.is_zero_approx():
 				_climb_bank(water.height, direction)
 			return
+
+	if position.y < fall_limit:
+		position = spawn
+		velocity = Vector3.ZERO
+		reset_physics_interpolation()
+		return
 
 	if not is_on_floor():
 		velocity += get_gravity() * delta
@@ -148,8 +148,7 @@ func _update_tram() -> bool:
 		return false
 	request_board = false
 	if car < 0:
-		if stop >= 0:
-			tram.call_tram(stop,global_position)
+		if stop >= 0 and tram.call_tram(stop, global_position):
 			called_stop = stop
 		return false
 	called_stop = -1
@@ -190,6 +189,8 @@ func _toggle_flight() -> void:
 		reset_physics_interpolation()
 
 func _flight_landing() -> Vector3:
+	if river_motion and not river_motion.sample(self).is_empty() and _can_fit_at(global_position):
+		return global_position
 	var origin := global_position + Vector3.UP * 0.25
 	var bottom := Vector3(origin.x, fall_limit - 1.0, origin.z)
 	if origin.y <= bottom.y:
@@ -201,13 +202,16 @@ func _flight_landing() -> Vector3:
 	if surface.is_empty() or surface.normal.dot(Vector3.UP) < cos(floor_max_angle):
 		return takeoff_position
 	var landing: Vector3 = surface.position + Vector3.UP * 0.12
+	return landing if _can_fit_at(landing) else takeoff_position
+
+func _can_fit_at(location: Vector3) -> bool:
 	var capsule := $Capsule as CollisionShape3D
 	var clearance := PhysicsShapeQueryParameters3D.new()
 	clearance.shape = capsule.shape
-	clearance.transform = capsule.global_transform.translated(landing - global_position)
+	clearance.transform = capsule.global_transform.translated(location - global_position)
 	clearance.collision_mask = collision_mask
 	clearance.exclude = [get_rid()]
-	return landing if space.intersect_shape(clearance, 1).is_empty() else takeoff_position
+	return get_world_3d().direct_space_state.intersect_shape(clearance, 1).is_empty()
 
 func _step_over_curb(forward: Vector3) -> void:
 	const MAX_STEP := 0.24

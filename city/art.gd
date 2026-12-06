@@ -120,8 +120,26 @@ const FIELD_LIMIT := 20
 static var _field_boxes := PackedVector4Array()
 static var _field_axes := PackedVector4Array()
 static var _field_count := 0
+static var _materials: Dictionary[String, ShaderMaterial] = {}
 
+static func apply_mesh_materials(instance: MeshInstance3D) -> void:
+	for surface in instance.mesh.get_surface_count():
+		var original := instance.mesh.surface_get_material(surface)
+		if original:
+			var material := paint(original.resource_name)
+			if material:
+				instance.set_surface_override_material(surface, material)
+
+# Callers share these materials. Duplicate one before changing instance-specific parameters.
 static func paint(name: String) -> ShaderMaterial:
+	if _materials.has(name):
+		return _materials[name]
+	var material := _build_material(name)
+	if material:
+		_materials[name] = material
+	return material
+
+static func _build_material(name: String) -> ShaderMaterial:
 	if name in ["MiljackaWater", "BosnaWater", "Water"]:
 		var water := ShaderMaterial.new()
 		water.shader = RIVER_SHADER
@@ -130,7 +148,9 @@ static func paint(name: String) -> ShaderMaterial:
 			water.set_shader_parameter("downstream", Vector2(0.12, -0.65))
 			water.set_shader_parameter("river_tint", Color("#a3bba4"))
 		return water
-	var data: Array = TEXTURES[name]
+	var data: Array = TEXTURES.get(name, [])
+	if data.is_empty():
+		return null
 	var mat := ShaderMaterial.new()
 	mat.shader = SURFACE_SHADER
 	mat.set_shader_parameter("material_tile", texture_file(data[0]))

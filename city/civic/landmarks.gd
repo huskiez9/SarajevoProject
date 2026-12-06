@@ -1,6 +1,7 @@
 extends Node3D
 
 const Art := preload("res://city/art.gd")
+const Plants := preload("res://city/civic/plants.gd")
 const CLUBS := preload("res://city/civic/clubs.gd")
 const FLAG_SHADER := preload("res://city/civic/flag.gdshader")
 const FLAME_SHADER := preload("res://city/civic/flame.gdshader")
@@ -11,6 +12,7 @@ func _ready() -> void:
 	name = "CivicLandmarks"
 	_eternal_flame()
 	_tvrtko()
+	_kosevo_public_spaces()
 	var cloth := ShaderMaterial.new()
 	cloth.shader = FLAG_SHADER
 	cloth.set_shader_parameter("design", FLAG_DESIGN)
@@ -23,6 +25,135 @@ func _ready() -> void:
 	_flag(Vector3(-1647.7,73.13,-1854), .54, cloth, pole)
 	_stadium_sign("KOŠEVO", CLUBS.NAMES[1], Vector3(-1602.5,71.92,-1847.0), 2.81, CLUBS.COLORS[1])
 	_stadium_sign("GRBAVICA", CLUBS.NAMES[0], Vector3(-3444.11,30.60,1112.44), -2.93, CLUBS.COLORS[0])
+
+func _kosevo_public_spaces() -> void:
+	var track := Node3D.new()
+	track.name = "Koševo Trackside"
+	add_child(track)
+	_wayfinding(track, Vector3(-1481, 77.195, -2040), -.65, "KOŠEVO\nATLETSKA STAZA")
+	_track_terrace(track, Vector3(-1500, 77.516, -2022))
+	_track_terrace(track, Vector3(-1501, 79.414, -2040))
+	_snack_kiosk(track, Vector3(-1457, 75.779, -2036), .38)
+	_shelter(track, Vector3(-1458, 75.511, -2016), .33)
+	_shelter(track, Vector3(-1457, 75.338, -2004), .33)
+	for point: Vector3 in [Vector3(-1482, 76.455, -2024), Vector3(-1485, 76.093, -2008),
+			Vector3(-1492, 76.082, -1995), Vector3(-1499, 76.216, -1981)]:
+		_bench(track, point, .62)
+		_path_lamp(track, point + Vector3(-1.1, .06, 0))
+	Plants.trees(track, [[-1450, 75.919, -2047, 9.8], [-1448, 75.494, -2034, 10.5],
+		[-1446, 75.138, -2016, 9.5], [-1452, 75.146, -1997, 8.8]], 1)
+
+	var park := Node3D.new()
+	park.name = "Park Jezero–Betanija"
+	add_child(park)
+	_wayfinding(park, Vector3(-1720, 95.679, -2044), -.5, "PARK JEZERO\nBETANIJA")
+	_shelter(park, Vector3(-1733, 94.380, -2075), 1.43)
+	_picnic_table(park, Vector3(-1733, 94.380, -2075), 1.43)
+	for point: Vector3 in [Vector3(-1734, 94.145, -2062), Vector3(-1726, 95.605, -2058),
+			Vector3(-1740, 92.745, -2078), Vector3(-1724, 96.079, -2067)]:
+		_bench(park, point, -1.2)
+	Plants.trees(park, [[-1745, 91.545, -2087, 10.5], [-1735, 93.788, -2088, 8.5],
+		[-1727, 95.597, -2086, 10.4]], 0)
+
+
+func _site_prop(parent: Node3D, at: Vector3, facing: float) -> Node3D:
+	var prop := Node3D.new()
+	prop.position = at
+	prop.rotation.y = facing
+	parent.add_child(prop)
+	return prop
+
+
+func _wayfinding(parent: Node3D, at: Vector3, facing: float, title: String) -> void:
+	var sign := _site_prop(parent, at, facing)
+	for x in [-.95, .95]:
+		_box(sign, Vector3(.14, 2.25, .14), Vector3(x, .94, 0), Art.paint("DarkWood"), true)
+	_box(sign, Vector3(2.25, .82, .14), Vector3(0, 1.66, 0), Art.paint("DarkWood"), true)
+	_text(sign, title, Vector3(0, 1.66, .083), .0069)
+
+
+func _text(parent: Node3D, title: String, at: Vector3, pixel_size: float) -> void:
+	var label := Label3D.new()
+	label.font = Art.STREET_FONT
+	label.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	label.text = title
+	label.font_size = 34
+	label.pixel_size = pixel_size
+	label.outline_size = 0
+	label.modulate = Color("#f0dfbb")
+	label.position = at
+	parent.add_child(label)
+
+
+func _bench(parent: Node3D, at: Vector3, facing: float) -> void:
+	var seat := _site_prop(parent, at, facing)
+	var wood := Art.paint("DarkWood")
+	var stone := Art.paint("Trim")
+	for x in [-.70, .70]:
+		_box(seat, Vector3(.17, .55, .62), Vector3(x, .17, 0), stone)
+		_box(seat, Vector3(.10, .57, .11), Vector3(x, .67, -.25), wood)
+	_box(seat, Vector3(1.85, .10, .60), Vector3(0, .45, 0), wood, true)
+	_box(seat, Vector3(1.85, .24, .09), Vector3(0, .83, -.26), wood, true)
+
+
+func _path_lamp(parent: Node3D, at: Vector3) -> void:
+	var iron := Art.paint("StreetIron")
+	_ring(parent, .06, .10, 3.0, at + Vector3.UP * 1.39, iron, 8)
+	_box(parent, Vector3(.32, .40, .32), at + Vector3.UP * 2.97, Art.paint("LanternGlass"))
+	_ring(parent, .045, .26, .22, at + Vector3.UP * 3.26, iron, 8)
+
+
+func _shelter(parent: Node3D, at: Vector3, facing: float) -> void:
+	var shelter := _site_prop(parent, at, facing)
+	var wood := Art.paint("DarkWood")
+	for x in [-2.55, 2.55]:
+		for z in [-1.23, 1.23]:
+			_box(shelter, Vector3(.20, 3.85, .20), Vector3(x, 1.00, z), wood, true)
+	_box(shelter, Vector3(5.82, .18, 3.18), Vector3(0, 2.92, 0), wood)
+	for side in [-1.0, 1.0]:
+		var roof := _box(shelter, Vector3(5.95, .13, 1.77),
+			Vector3(0, 3.17, side * .82), Art.paint("TileRoof"))
+		roof.rotation.x = side * .25
+
+
+func _track_terrace(parent: Node3D, at: Vector3) -> void:
+	var terrace := _site_prop(parent, at, PI * .5)
+	var concrete := Art.paint("TerraceConcrete")
+	var seat := Art.paint("KosevoSeats")
+	# Recess the foundations into the slope and face the seating east toward the track.
+	for row in 4:
+		var top := .19 + .28 * row
+		var z := 1.18 - .79 * row
+		_box(terrace, Vector3(9.4, top + 1.2, .79),
+			Vector3(0, (top - 1.2) * .5, z), concrete, true)
+		for side in [-1.0, 1.0]:
+			_box(terrace, Vector3(3.62, .13, .29),
+				Vector3(side * 2.39, top + .15, z - .11), seat, true)
+
+
+func _picnic_table(parent: Node3D, at: Vector3, facing: float) -> void:
+	var table := _site_prop(parent, at, facing)
+	var wood := Art.paint("DarkWood")
+	for x in [-.82, .82]:
+		_box(table, Vector3(.18, 1.06, .96), Vector3(x, .16, 0), wood)
+	_box(table, Vector3(2.22, .12, .83), Vector3(0, .77, 0), wood, true)
+	for z in [-.70, .70]:
+		_box(table, Vector3(2.22, .12, .33), Vector3(0, .47, z), wood, true)
+
+
+func _snack_kiosk(parent: Node3D, at: Vector3, facing: float) -> void:
+	var kiosk := _site_prop(parent, at, facing)
+	var wood := Art.paint("DarkWood")
+	_box(kiosk, Vector3(4.4, .45, 2.85), Vector3(0, .08, 0), Art.paint("Plinth"), true)
+	_box(kiosk, Vector3(4.25, 2.37, 2.70), Vector3(0, 1.33, 0), Art.paint("LargeOchre"), true)
+	_box(kiosk, Vector3(2.5, 1.05, .08), Vector3(0, 1.45, 1.39), Art.paint("ArcadeDisplay"))
+	_box(kiosk, Vector3(2.75, .12, .46), Vector3(0, .91, 1.51), wood, true)
+	_box(kiosk, Vector3(2.45, .40, .09), Vector3(0, 2.20, 1.41), wood)
+	_text(kiosk, "KIOSK KOŠEVO", Vector3(0, 2.20, 1.47), .0075)
+	var canopy := _box(kiosk, Vector3(4.6, .10, 1.20), Vector3(0, 2.47, 1.80), Art.paint("Awning"))
+	canopy.rotation.x = .18
+	_box(kiosk, Vector3(4.68, .25, 3.04), Vector3(0, 2.63, 0), Art.paint("TileRoof"))
+
 
 func _eternal_flame() -> void:
 	var memorial := Node3D.new()

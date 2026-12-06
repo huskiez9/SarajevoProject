@@ -7,6 +7,10 @@ const TRAM_LAYER := 4
 const SERVICE_SPEED := 9.4
 const STOP_TIME := 12.0
 const FIRST_STOP_TIME := 45.0
+const BOARDING_RANGE_SQUARED := 4.0 * 4.0
+const APPROACH_DISTANCE := 90.0
+const DISPATCH_DISTANCE := 85.0
+const DISPATCH_CLEARANCE_SQUARED := 260.0 * 260.0
 var stops: Array[Dictionary] = []
 var wait_time := PackedFloat32Array()
 var next_stop := PackedInt32Array()
@@ -21,9 +25,7 @@ func _ready() -> void:
 	var rails := RAILS.instantiate()
 	add_child(rails)
 	var mesh := rails.get_node("District") as MeshInstance3D
-	for surface in mesh.mesh.get_surface_count():
-		var label := mesh.mesh.surface_get_material(surface).resource_name
-		mesh.set_surface_override_material(surface, Art.paint(label))
+	Art.apply_mesh_materials(mesh)
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://city/tram_line_3.json"))
 	var route := Path3D.new()
 	var guide := Curve3D.new()
@@ -111,41 +113,57 @@ func _pose_doors(car: int, amount: float) -> void:
 		door.position.z = (.27+opening*.49)*(-1 if index%2 == 0 else 1)
 
 func boarding_car(at: Vector3) -> int:
+	var nearest := -1
+	var best := BOARDING_RANGE_SQUARED
 	for car in trains.size():
 		var stop := docked_at[car]
-		if stop >= 0 and wait_time[car] > .40 and at.distance_to(stops[stop].position) < 4.0:
-			return car
-	return -1
+		if stop < 0 or wait_time[car] <= .40:
+			continue
+		var distance := at.distance_squared_to(stops[stop].position)
+		if distance < best:
+			best = distance
+			nearest = car
+	return nearest
 
 func waiting_stop(at: Vector3) -> int:
+	var nearest := -1
+	var best := BOARDING_RANGE_SQUARED
 	for index in stops.size():
-		if at.distance_to(stops[index].position) < 4.0:
-			return index
-	return -1
+		var distance := at.distance_squared_to(stops[index].position)
+		if distance < best:
+			best = distance
+			nearest = index
+	return nearest
 
-func call_tram(stop: int, from: Vector3) -> void:
-	if stop < 0 or length <= 0.0:
-		return
+func call_tram(stop: int, from: Vector3) -> bool:
+	if stop < 0 or stop >= stops.size() or length <= 0.0:
+		return false
 	var progress: float = stops[stop].progress
 	var available_car := -1
-	var farthest := 0.0
+	var farthest := DISPATCH_CLEARANCE_SQUARED
 	for car in trains.size():
-		var remaining := fposmod(progress-distances[car],length)
-		if remaining < 90.0:
-			return
+		if docked_at[car] == stop and wait_time[car] > .40:
+			return true
+		var remaining := fposmod(progress - distances[car], length)
+		var next_progress: float = stops[next_stop[car]].progress
+		var until_next := fposmod(next_progress - distances[car], length)
+		# A dispatched car can skip the requested platform on its way to a different stop.
+		if remaining < APPROACH_DISTANCE and (next_stop[car] == stop or (remaining > .40 and until_next < remaining)):
+			return true
 		var distance := from.distance_squared_to(trains[car].global_position)
-		if distance > 260.0*260.0 and distance > farthest:
+		if distance > farthest:
 			available_car = car
 			farthest = distance
 	if available_car < 0:
-		return
+		return false
 	wait_time[available_car] = 0.0
 	docked_at[available_car] = -1
-	_pose_doors(available_car,0.0)
+	_pose_doors(available_car, 0.0)
 	next_stop[available_car] = stop
-	distances[available_car] = fposmod(progress-85.0,length)
+	distances[available_car] = fposmod(progress - DISPATCH_DISTANCE, length)
 	trains[available_car].progress = distances[available_car]
 	trains[available_car].reset_physics_interpolation()
+	return true
 
 func ride_position(car: int) -> Vector3:
 	return trains[car].to_global(Vector3(0,.74,.22))

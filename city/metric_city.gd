@@ -1,9 +1,12 @@
 extends Node3D
 
+const COLLISION_RADIUS := 1
+const VISIBLE_RADIUS := 2
 const DISTRICT_PATH := "res://city/districts/"
 const NEIGHBORHOOD_PATH := "res://city/neighborhoods/"
 const SebiljModel := preload("res://city/sebilj.gd")
 const Plants := preload("res://city/civic/plants.gd")
+const Cemeteries := preload("res://city/civic/cemeteries.gd")
 const Civic := preload("res://city/civic/landmarks.gd")
 const StreetAnimals := preload("res://city/civic/street_animals.gd")
 const Market := preload("res://city/civic/market.gd")
@@ -15,9 +18,9 @@ const DECORATION := ["Paint", "Water", "Door", "ChurchDoor", "MosqueDoor", "Shop
 
 @onready var player: CharacterBody3D = $Player
 @onready var location_hint: Label = $Controls/Guide/Location
+@onready var tram_hint: Label = $Controls/Guide/Tram
 var available: Dictionary = {}
 var loaded: Dictionary = {}
-var materials: Dictionary = {}
 var destinations: Array
 var tile_size: int
 var center := Vector2i(100000, 100000)
@@ -39,24 +42,32 @@ func _ready() -> void:
 	var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://city/districts.json"))
 	tile_size = int(info["tile_size"])
 	destinations = info["landmarks"]
+	for site: Dictionary in Cemeteries.SITE_DATA.data:
+		var at: Array = site["anchor"]
+		destinations.append([site["name"], "cemetery", at[0], at[1], at[2]])
 	for row: Array in info["tiles"]:
 		available[Vector2i(int(row[0]), int(row[1]))] = row[2]
-	for name: String in Art.TEXTURES:
-		materials[name] = Art.paint(name)
-	for name: String in WATER_MATERIALS:
-		materials[name] = Art.paint(name)
 	var sections: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://city/river_flows.json"))
-	player.river_motion = RiverMotion.new(sections)
+	player.river_motion = RiverMotion.new(sections, tile_size)
 	var horizon := (load("res://city/horizon.glb") as PackedScene).instantiate()
 	add_child(horizon)
 	var terrain := horizon.get_node("District") as MeshInstance3D
-	terrain.set_surface_override_material(0, materials["Green"])
+	terrain.set_surface_override_material(0, Art.paint("Green"))
 	var spawn: Array = info["spawn"]
 	player.position = Vector3(spawn[0], spawn[1], spawn[2])
 	player.rotation.y = spawn[3]
 	player.spawn = player.position
 	_update_districts(_tile_at(player.position))
+	tree_collision.name = "NearbyTreeCollisions"
+	add_child(tree_collision)
+	player.tram = $TramLine3
+	player.collision_mask |= player.tram.TRAM_LAYER
+	_add_civic_systems()
+	_update_location()
+
+func _add_civic_systems() -> void:
 	add_child(Civic.new())
+	add_child(Cemeteries.new())
 	var animals := StreetAnimals.new()
 	animals.player = player
 	add_child(animals)
@@ -68,25 +79,22 @@ func _ready() -> void:
 	minimap.player = player
 	$Controls.add_child(minimap)
 	$Controls.add_child(preload("res://city/civic/hotbar.gd").new())
-	player.tram = $TramLine3
-	player.collision_mask |= 4
-	tree_collision.name = "NearbyTreeCollisions"
-	add_child(tree_collision)
 	for entry: Array in destinations:
 		if str(entry[0]).to_lower() == "sebilj":
 			var fountain := SebiljModel.new()
 			fountain.name = "Sebilj"
 			fountain.position = Vector3(entry[2], float(entry[3]) - 2.25, entry[4])
 			add_child(fountain)
-	_update_location()
+			break
 
 func _process(_delta: float) -> void:
 	var current := _tile_at(player.position)
-	$Controls/Guide/Tram.text = player.tram_prompt
-	$Controls/Guide/Tram.visible = not player.tram_prompt.is_empty()
-	if current != center:
+	tram_hint.text = player.tram_prompt
+	tram_hint.visible = not player.tram_prompt.is_empty()
+	var changed_tile := current != center
+	if changed_tile:
 		_update_districts(current)
-	if player.position.distance_squared_to(last_tree_refresh) > 25.0:
+	if changed_tile or player.position.distance_squared_to(last_tree_refresh) > 25.0:
 		_update_tree_collision(current)
 	if not loading_queue.is_empty():
 		_load_district(loading_queue.pop_front(), false)
@@ -100,20 +108,27 @@ func _update_districts(current: Vector2i) -> void:
 	center = current
 	loading_queue.clear()
 	for coord: Vector2i in loaded.keys():
-		var distance := coord - center
-		if absi(distance.x) > 2 or absi(distance.y) > 2:
-			loaded[coord].queue_free()
+		var offset := coord - center
+		var distance := maxi(absi(offset.x), absi(offset.y))
+		var district: MeshInstance3D = loaded[coord]
+		if distance > VISIBLE_RADIUS:
+			district.queue_free()
 			loaded.erase(coord)
 			tree_sources.erase(coord)
-	for x in range(-2, 3):
-		for z in range(-2, 3):
+		elif distance > COLLISION_RADIUS:
+			_set_district_collidable(district, false)
+	for x in range(-VISIBLE_RADIUS, VISIBLE_RADIUS + 1):
+		for z in range(-VISIBLE_RADIUS, VISIBLE_RADIUS + 1):
 			var coord := center + Vector2i(x, z)
 			if not available.has(coord):
 				continue
-			if absi(x) <= 1 and absi(z) <= 1:
+			if maxi(absi(x), absi(z)) <= COLLISION_RADIUS:
 				_load_district(coord, true)
 			elif not loaded.has(coord):
 				loading_queue.append(coord)
+	# Load the closest visible tiles first as the player crosses a boundary.
+	loading_queue.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return a.distance_squared_to(current) < b.distance_squared_to(current))
 
 func _district_mesh(path: String) -> MeshInstance3D:
 	var scene := load(path) as PackedScene
@@ -121,62 +136,87 @@ func _district_mesh(path: String) -> MeshInstance3D:
 	var mesh := model.get_node("District") as MeshInstance3D
 	model.remove_child(mesh)
 	model.free()
-	for surface in mesh.mesh.get_surface_count():
-		var label := mesh.mesh.surface_get_material(surface).resource_name
-		mesh.set_surface_override_material(surface, materials[label])
+	Art.apply_mesh_materials(mesh)
 	return mesh
 
 func _load_district(coord: Vector2i, collidable: bool) -> void:
-	var district: MeshInstance3D
-	if loaded.has(coord):
-		district = loaded[coord]
-	else:
-		var tile := "%s_%s" % [coord.x, coord.y]
-		var base := DISTRICT_PATH + tile
-		district = _district_mesh(base + ".glb")
-		district.name = "District_" + tile
-		add_child(district)
+	var district: MeshInstance3D = loaded.get(coord)
+	if district == null:
+		district = _create_district(coord)
 		loaded[coord] = district
-		var rows: Array = []
-		if available[coord]:
-			rows = JSON.parse_string(FileAccess.get_file_as_string(base + ".json"))
-		if neighborhoods.has(tile):
-			rows.append_array(neighborhoods[tile])
-			var overlay_path := NEIGHBORHOOD_PATH + tile + ".glb"
-			if ResourceLoader.exists(overlay_path):
-				var overlay := _district_mesh(overlay_path)
-				overlay.name = "OpenSpaces"
-				district.add_child(overlay)
-		if not rows.is_empty():
-			tree_sources[coord] = rows
-			_add_trees(district, rows)
-		if understory.has(tile):
-			Plants.understory(district, understory[tile])
-	if collidable and not district.has_node("WalkCollision"):
+	if collidable:
+		_set_district_collidable(district, true)
+
+func _create_district(coord: Vector2i) -> MeshInstance3D:
+	var tile := "%s_%s" % [coord.x, coord.y]
+	var base := DISTRICT_PATH + tile
+	var district := _district_mesh(base + ".glb")
+	district.name = "District_" + tile
+	add_child(district)
+	var rows: Array = []
+	if available[coord]:
+		rows = JSON.parse_string(FileAccess.get_file_as_string(base + ".json"))
+	if neighborhoods.has(tile):
+		rows.append_array(neighborhoods[tile])
+		var overlay_path := NEIGHBORHOOD_PATH + tile + ".glb"
+		if ResourceLoader.exists(overlay_path):
+			var overlay := _district_mesh(overlay_path)
+			overlay.name = "OpenSpaces"
+			district.add_child(overlay)
+	if not rows.is_empty():
+		tree_sources[coord] = rows
+		_add_trees(district, rows)
+	if understory.has(tile):
+		Plants.understory(district, understory[tile])
+	return district
+
+func _set_district_collidable(district: MeshInstance3D, enabled: bool) -> void:
+	if district.has_meta("collision_enabled") == enabled:
+		return
+	if enabled:
+		district.set_meta("collision_enabled", true)
+	else:
+		district.remove_meta("collision_enabled")
+	var overlay := district.get_node_or_null("OpenSpaces") as MeshInstance3D
+	if enabled:
 		_add_collision(district)
-		var overlay := district.get_node_or_null("OpenSpaces") as MeshInstance3D
 		if overlay:
 			_add_collision(overlay)
+	else:
+		_remove_district_collision(district)
+		if overlay:
+			_remove_district_collision(overlay)
+
+func _remove_district_collision(district: MeshInstance3D) -> void:
+	for label in ["WalkCollision", "WaterQuery"]:
+		var body := district.get_node_or_null(label)
+		if body:
+			district.remove_child(body)
+			body.queue_free()
 
 func _add_collision(district: MeshInstance3D) -> void:
 	var triangles := PackedVector3Array()
 	var water := PackedVector3Array()
 	for surface in district.mesh.get_surface_count():
-		var label := district.mesh.surface_get_material(surface).resource_name
+		var material := district.mesh.surface_get_material(surface)
+		var label := material.resource_name if material else ""
 		if label in DECORATION:
 			continue
 		var arrays := district.mesh.surface_get_arrays(surface)
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		var faces := PackedVector3Array()
-		faces.resize(indices.size())
-		for i in indices.size():
-			faces[i] = vertices[indices[i]]
+		var indices: Variant = arrays[Mesh.ARRAY_INDEX]
+		var faces := vertices
+		if indices is PackedInt32Array and not indices.is_empty():
+			faces = PackedVector3Array()
+			faces.resize(indices.size())
+			for i in indices.size():
+				faces[i] = vertices[indices[i]]
 		if label in WATER_MATERIALS:
 			water.append_array(faces)
 		else:
 			triangles.append_array(faces)
-	_attach_collider(district, "WalkCollision", triangles, 1, false)
+	if not triangles.is_empty():
+		_attach_collider(district, "WalkCollision", triangles, 1, false)
 	if not water.is_empty():
 		_attach_collider(district, "WaterQuery", water, RiverMotion.WATER_LAYER, true)
 
@@ -231,11 +271,12 @@ func _add_trees(district: MeshInstance3D, trees: Array) -> void:
 
 func _update_location() -> void:
 	var nearest := ""
-	var best := 120.0
+	var best := 120.0 * 120.0
+	var here := Vector2(player.position.x, player.position.z)
 	for entry: Array in destinations:
 		var target := Vector2(entry[2], entry[4])
-		var distance := target.distance_to(Vector2(player.position.x, player.position.z))
+		var distance := target.distance_squared_to(here)
 		if distance < best:
 			best = distance
 			nearest = entry[0]
-	location_hint.text = "" if nearest.is_empty() else "%s  ·  %d m" % [nearest, roundi(best)]
+	location_hint.text = "" if nearest.is_empty() else "%s  ·  %d m" % [nearest, roundi(sqrt(best))]
