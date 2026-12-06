@@ -1,0 +1,151 @@
+extends CharacterBody3D
+
+const WALK_SPEED := 4.2
+const RUN_SPEED := 6.5
+const JUMP_SPEED := 4.0
+const FLY_SPEED := 25.0
+const FAST_FLY_SPEED := 100.0
+const MOUSE_SENSITIVITY := 0.0025
+
+@export var fall_limit := -6.0
+var river_motion: RefCounted
+var flying := false
+var flight_toggle_requested := false
+var takeoff_position := Vector3.ZERO
+
+@onready var eyes: Camera3D = $Eyes
+@onready var spawn: Vector3 = position
+
+func _ready() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and (
+			event.keycode in [KEY_SLASH, KEY_KP_DIVIDE] or event.physical_keycode == KEY_SLASH
+			or event.unicode == 47):
+		flight_toggle_requested = true
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("ui_cancel"):
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
+		eyes.rotation.x = clampf(eyes.rotation.x - event.relative.y * MOUSE_SENSITIVITY, -1.5, 1.5)
+
+func _physics_process(delta: float) -> void:
+	if flight_toggle_requested:
+		flight_toggle_requested = false
+		_toggle_flight()
+	if flying:
+		_fly(delta)
+		return
+
+	if position.y < fall_limit:
+		position = spawn
+		velocity = Vector3.ZERO
+		reset_physics_interpolation()
+		return
+
+	var direction := basis * _movement_input().normalized()
+	if river_motion:
+		var water: Dictionary = river_motion.sample(self)
+		if not water.is_empty():
+			var paddle := Input.is_physical_key_pressed(KEY_SPACE)
+			river_motion.advance(self, water, direction, delta, paddle)
+			if paddle and is_on_wall() and not direction.is_zero_approx():
+				_climb_bank(water.height, direction)
+			return
+
+	if not is_on_floor():
+		velocity += get_gravity() * delta
+	elif Input.is_physical_key_pressed(KEY_SPACE):
+		velocity.y = JUMP_SPEED
+
+	var speed := RUN_SPEED if Input.is_physical_key_pressed(KEY_SHIFT) else WALK_SPEED
+	velocity.x = direction.x * speed
+	velocity.z = direction.z * speed
+	var was_grounded := is_on_floor()
+	move_and_slide()
+	if was_grounded and is_on_wall() and not direction.is_zero_approx() and velocity.y <= 0.0:
+		_step_over_curb(direction * speed * delta)
+
+func _movement_input() -> Vector3:
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		return Vector3.ZERO
+	return Vector3(
+		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
+		0.0,
+		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
+	)
+
+func _fly(delta: float) -> void:
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		return
+	var rise := float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
+	var direction := eyes.global_basis * _movement_input() + Vector3.UP * rise
+	var speed := FAST_FLY_SPEED if Input.is_physical_key_pressed(KEY_SHIFT) else FLY_SPEED
+	global_position += direction.normalized() * speed * delta
+
+func _toggle_flight() -> void:
+	flying = not flying
+	velocity = Vector3.ZERO
+	if flying:
+		takeoff_position = global_position
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	else:
+		global_position = _flight_landing()
+		reset_physics_interpolation()
+
+func _flight_landing() -> Vector3:
+	var origin := global_position + Vector3.UP * 0.25
+	var bottom := Vector3(origin.x, fall_limit - 1.0, origin.z)
+	if origin.y <= bottom.y:
+		return takeoff_position
+	var space := get_world_3d().direct_space_state
+	var ray := PhysicsRayQueryParameters3D.create(origin, bottom, collision_mask | 2, [get_rid()])
+	ray.hit_back_faces = false
+	var surface := space.intersect_ray(ray)
+	if surface.is_empty() or surface.normal.dot(Vector3.UP) < cos(floor_max_angle):
+		return takeoff_position
+	var landing: Vector3 = surface.position + Vector3.UP * 0.12
+	var capsule := $Capsule as CollisionShape3D
+	var clearance := PhysicsShapeQueryParameters3D.new()
+	clearance.shape = capsule.shape
+	clearance.transform = capsule.global_transform.translated(landing - global_position)
+	clearance.collision_mask = collision_mask
+	clearance.exclude = [get_rid()]
+	return landing if space.intersect_shape(clearance, 1).is_empty() else takeoff_position
+
+func _step_over_curb(forward: Vector3) -> void:
+	const MAX_STEP := 0.24
+	var lift := Vector3.UP * MAX_STEP
+	if test_move(global_transform, lift):
+		return
+	var raised := global_transform.translated(lift)
+	if test_move(raised, forward):
+		return
+	var advanced := raised.translated(forward)
+	var contact := KinematicCollision3D.new()
+	if test_move(advanced, Vector3.DOWN * (MAX_STEP + 0.08), contact):
+		if contact.get_normal().dot(Vector3.UP) >= cos(floor_max_angle):
+			global_position = advanced.origin + contact.get_travel()
+			apply_floor_snap()
+
+func _climb_bank(surface: float, forward: Vector3) -> void:
+	var ahead := global_position + forward * .95
+	var from := Vector3(ahead.x, surface + 1.65, ahead.z)
+	var query := PhysicsRayQueryParameters3D.create(from, from - Vector3.UP * 1.55, 1)
+	query.exclude = [get_rid()]
+	var bank := get_world_3d().direct_space_state.intersect_ray(query)
+	if bank.is_empty() or bank.normal.dot(Vector3.UP) < .70:
+		return
+	var landing := Vector3(ahead.x, bank.position.y + .075, ahead.z)
+	var lift := Vector3.UP * (landing.y - global_position.y)
+	if test_move(global_transform, lift):
+		return
+	var raised := global_transform.translated(lift)
+	if not test_move(raised, landing - raised.origin):
+		global_position = landing
+		velocity.y = 0.0
+		apply_floor_snap()

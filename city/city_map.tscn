@@ -1,0 +1,81 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="PackedScene" path="res://city/sarajevo.glb" id="1"]
+[ext_resource type="Script" path="res://city/city_map.gd" id="2"]
+[ext_resource type="Script" path="res://city/walker.gd" id="3"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
+sky_top_color = Color(0.30, 0.43, 0.60, 1)
+sky_horizon_color = Color(0.83, 0.64, 0.49, 1)
+ground_bottom_color = Color(0.27, 0.25, 0.24, 1)
+ground_horizon_color = Color(0.83, 0.64, 0.49, 1)
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMaterial")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 3
+ambient_light_color = Color(0.65, 0.71, 0.82, 1)
+ambient_light_energy = 0.54
+fog_enabled = true
+fog_light_color = Color(0.80, 0.68, 0.57, 1)
+fog_density = 0.00055
+
+[sub_resource type="CapsuleShape3D" id="PersonCapsule"]
+radius = 0.31
+height = 1.78
+
+[node name="SarajevoCity" type="Node3D"]
+script = ExtResource("2")
+
+[node name="Geometry" parent="." instance=ExtResource("1")]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="EveningSun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-28, -120, 0)
+light_color = Color(1, 0.83, 0.64, 1)
+light_energy = 1.2
+shadow_enabled = true
+directional_shadow_max_distance = 280.0
+
+[node name="Player" type="CharacterBody3D" parent="."]
+position = Vector3(108, 1.0, 52)
+rotation_degrees = Vector3(0, -76, 0)
+floor_snap_length = 0.3
+script = ExtResource("3")
+
+[node name="Capsule" type="CollisionShape3D" parent="Player"]
+position = Vector3(0, 0.89, 0)
+shape = SubResource("PersonCapsule")
+
+[node name="Eyes" type="Camera3D" parent="Player"]
+position = Vector3(0, 1.64, 0)
+current = true
+near = 0.06
+far = 4500.0
+
+[node name="Controls" type="CanvasLayer" parent="."]
+
+[node name="Hint" type="Label" parent="Controls"]
+offset_left = 20.0
+offset_top = 18.0
+theme_override_colors/font_shadow_color = Color(0.05, 0.04, 0.03, 0.95)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 2
+text = "WASD  Walk    Mouse  Look    Shift  Run    Space  Jump    Esc  Release mouse"
+
+[node name="Attribution" type="Label" parent="Controls"]
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 20.0
+offset_top = -34.0
+offset_bottom = -10.0
+theme_override_colors/font_shadow_color = Color(0.05, 0.04, 0.03, 0.95)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 12
+text = "Source mesh: TerraPrinter © Capital Coders Inc.  ·  Map data © OpenStreetMap contributors"
