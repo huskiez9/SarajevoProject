@@ -9,6 +9,8 @@ const MOUSE_SENSITIVITY := 0.0025
 
 @export var fall_limit := -6.0
 var river_motion: RefCounted
+var gear: Node
+var ground_available := true
 var flying := false
 var flight_toggle_requested := false
 var takeoff_position := Vector3.ZERO
@@ -55,7 +57,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and (
 			event.keycode in [KEY_SLASH, KEY_KP_DIVIDE] or event.physical_keycode == KEY_SLASH
 			or event.unicode == 47):
-		flight_toggle_requested = tram_car < 0
+		flight_toggle_requested = tram_car < 0 and (not is_instance_valid(gear) or not gear.indoor)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ui_cancel"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -68,6 +70,9 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	stride_speed = 0.0
 	sprinting = false
+	if not ground_available:
+		velocity = Vector3.ZERO
+		return
 	if _update_tram():
 		return
 	if flight_toggle_requested:
@@ -75,6 +80,8 @@ func _physics_process(delta: float) -> void:
 		_toggle_flight()
 	if flying:
 		_fly(delta)
+		return
+	if is_instance_valid(gear) and gear.climb(delta):
 		return
 
 	var direction := basis * _movement_input().normalized()

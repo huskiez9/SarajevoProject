@@ -6,6 +6,8 @@ const TREE_SPRITES := [preload("res://city/civic/canopy_tree.png"), preload("res
 const GROUND_SPRITES := [preload("res://city/civic/grass_tuft.png"), preload("res://city/civic/shrub.png"),
 	preload("res://city/civic/gold_lily.png")]
 
+static var _cards: Dictionary[Texture2D, QuadMesh] = {}
+
 static func trees(parent: Node3D, positions: Array, form: int) -> void:
 	var transforms: Array[Transform3D] = []
 	var widths := [.86, .45, .62]
@@ -36,17 +38,10 @@ static func _batch(parent: Node3D, transforms: Array[Transform3D], sprite: Textu
 		sway: float, range_m: Vector2, shadows: bool) -> void:
 	if transforms.is_empty():
 		return
-	var card := QuadMesh.new()
-	card.center_offset = Vector3(0.0, .5, 0.0)
-	card.subdivide_depth = 4 if shadows else 1
-	var material := ShaderMaterial.new()
-	material.shader = FOLIAGE
-	material.set_shader_parameter("sprite", sprite)
-	material.set_shader_parameter("sway", sway)
-	material.set_shader_parameter("bend_base", .23 if shadows else .0)
-	material.set_shader_parameter("fade_start", range_m.x)
-	material.set_shader_parameter("fade_end", range_m.y)
-	card.material = material
+	var card: QuadMesh = _cards.get(sprite)
+	if card == null:
+		card = _make_card(sprite, sway, range_m, shadows)
+		_cards[sprite] = card
 
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
@@ -65,3 +60,17 @@ static func _batch(parent: Node3D, transforms: Array[Transform3D], sprite: Textu
 	if not shadows:
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(instance)
+
+static func _make_card(sprite: Texture2D, sway: float, range_m: Vector2, shadows: bool) -> QuadMesh:
+	var card := QuadMesh.new()
+	card.center_offset = Vector3(0.0, .5, 0.0)
+	card.subdivide_depth = 4 if shadows else 1
+	var material := ShaderMaterial.new()
+	material.shader = FOLIAGE
+	material.set_shader_parameter("sprite", sprite)
+	material.set_shader_parameter("sway", sway)
+	material.set_shader_parameter("bend_base", .23 if shadows else .0)
+	material.set_shader_parameter("fade_start", range_m.x)
+	material.set_shader_parameter("fade_end", range_m.y)
+	card.material = material
+	return card

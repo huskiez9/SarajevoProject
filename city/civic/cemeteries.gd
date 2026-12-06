@@ -1,6 +1,7 @@
 extends Node3D
 
 const SITE_DATA := preload("res://city/civic/cemeteries.json")
+const Fences := preload("res://city/civic/cemetery_fences.gd")
 const MEMORIAL := [
 	Vector2(-.14, .155), Vector2(.12, .155), Vector2(.15, .109),
 	Vector2(.91, .099), Vector2(.96, .125), Vector2(1.04, .109), Vector2(1.18, .003),
@@ -29,6 +30,7 @@ func _ready() -> void:
 		var cemetery := Node3D.new()
 		cemetery.name = site["name"]
 		add_child(cemetery)
+		Fences.build(cemetery, site["name"], site["historic"])
 		var plots: Array = site["graves"]
 		var angle: float = site["angle"]
 		_place_stones(cemetery, memorial if not site["historic"] else historic, plots, 0, angle, site["historic"])

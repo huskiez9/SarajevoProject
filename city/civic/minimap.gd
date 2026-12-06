@@ -4,59 +4,191 @@ const CLUBS := preload("res://city/civic/clubs.gd")
 const MAP := preload("res://city/minimap.png")
 const FONT := preload("res://city/civic/street_font.tres")
 const WORLD_ORIGIN := Vector2(15360, 9216)
-const RADIUS_METERS := 245.0
-const MAP_SIZE := 174.0
+const METERS_PER_PIXEL := 6.0
+const COMPACT_WIDTH_METERS := 490.0
+const EXPANDED_WIDTH_METERS := 6200.0
+const BASE_SIZE := 174.0
+const FRAME := Color("#332923")
+const GOLD := Color("#ae8f58")
+const PAPER := Color("#e0cfa7")
+const LOOT_GOLD := Color("#ffe16a")
+const LOOT_RADIUS := 230.0
+const COMPACT_LOOT_LIMIT := 6
 
 var player: Node3D
+var houses: Node
+var expanded := false
+var map_scale := 1.0
+
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	offset_left = -MAP_SIZE - 26
-	offset_right = -16
-	offset_top = 14
-	offset_bottom = MAP_SIZE + 46
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	get_viewport().size_changed.connect(_layout)
+	_layout()
 
-func _process(_delta: float) -> void:
+
+func set_map_scale(value: float) -> void:
+	map_scale = value
+	_layout()
+
+
+func set_expanded(value: bool) -> void:
+	expanded = value
+	_layout()
+
+
+func compact_size() -> float:
+	var viewport_size := get_viewport_rect().size
+	return minf(BASE_SIZE * map_scale, minf(viewport_size.x * .44, viewport_size.y * .58))
+
+
+func _layout() -> void:
+	if expanded:
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	else:
+		set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+		offset_left = -compact_size() - 26.0
+		offset_right = -16.0
+		offset_top = 14.0
+		offset_bottom = compact_size() + 44.0
 	queue_redraw()
 
+
+func _process(_delta: float) -> void:
+	if is_visible_in_tree() and not expanded:
+		queue_redraw()
+
+
 func _draw() -> void:
-	if not is_instance_valid(player):
+	if not is_instance_valid(player) or size.x < 2.0 or size.y < 2.0:
 		return
-	var center := Vector2(player.global_position.x, player.global_position.z)
-	var box := Rect2(Vector2(5,5), Vector2(MAP_SIZE, MAP_SIZE))
-	var half_world := Vector2.ONE * RADIUS_METERS
-	var source := Rect2((center + WORLD_ORIGIN - half_world) / 6.0, half_world / 3.0)
-	draw_rect(Rect2(Vector2.ZERO, Vector2(MAP_SIZE+10, MAP_SIZE+30)), Color("#332923"))
-	draw_rect(Rect2(1,1,MAP_SIZE+8,MAP_SIZE+28), Color("#ae8f58"), false)
-	draw_rect(box, Color("#e0cfa7"))
+	var world_position := Vector2(player.global_position.x, player.global_position.z)
+	var box: Rect2
+	if expanded:
+		var margin := Vector2(clampf(size.x * .065, 12.0, 100.0), clampf(size.y * .065, 12.0, 74.0))
+		var shell := Rect2(margin, (size - margin * 2.0).max(Vector2(1.0, 1.0)))
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#191718dc"))
+		draw_rect(shell, FRAME)
+		draw_rect(shell, GOLD, false)
+		if shell.size.y < 80.0:
+			return
+		box = Rect2(shell.position + Vector2(9, 38), shell.size - Vector2(18, 67))
+		draw_string(FONT, shell.position + Vector2(12, 25), "SARAJEVO", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, PAPER)
+		var close_text := "M / Esc  Close map"
+		var close_width := FONT.get_string_size(close_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		if shell.size.x > close_width + 140:
+			draw_string(FONT, Vector2(shell.end.x - close_width - 12, shell.position.y + 25),
+				close_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, PAPER)
+	else:
+		var side := compact_size()
+		box = Rect2(Vector2(5, 5), Vector2(side, side))
+		draw_rect(Rect2(Vector2.ZERO, size), FRAME)
+		draw_rect(Rect2(Vector2.ONE, size - Vector2.ONE * 2), GOLD, false)
+	_draw_landscape(box, world_position)
+	_draw_legend(box)
+
+
+func _draw_landscape(box: Rect2, world_position: Vector2) -> void:
+	var atlas_size := MAP.get_size()
+	var pixel_width := (EXPANDED_WIDTH_METERS if expanded else COMPACT_WIDTH_METERS) / METERS_PER_PIXEL
+	var source_size := Vector2(pixel_width, pixel_width * box.size.y / box.size.x)
+	source_size *= minf(1.0, minf(atlas_size.x / source_size.x, atlas_size.y / source_size.y))
+	var center := (world_position + WORLD_ORIGIN) / METERS_PER_PIXEL
+	var source_origin := (center - source_size * .5).clamp(Vector2.ZERO, atlas_size - source_size)
+	var source := Rect2(source_origin, source_size)
+	draw_rect(box, PAPER)
 	draw_texture_rect_region(MAP, box, source)
-	var clip := PackedVector2Array([box.position, Vector2(box.end.x,box.position.y),
-		box.end, Vector2(box.position.x,box.end.y)])
+	var clip := PackedVector2Array([box.position, Vector2(box.end.x, box.position.y),
+		box.end, Vector2(box.position.x, box.end.y)])
 	for club in CLUBS.AREAS.size():
 		var tint: Color = CLUBS.COLORS[club]
 		for area: Array in CLUBS.AREAS[club]:
-			var poly := PackedVector2Array()
+			var polygon := PackedVector2Array()
 			for point: Vector2 in area:
-				poly.append(box.get_center() + (point - center) * (MAP_SIZE / (2.0 * RADIUS_METERS)))
-			for cropped: PackedVector2Array in Geometry2D.intersect_polygons(poly, clip):
+				polygon.append(_map_point(point, source, box))
+			for cropped: PackedVector2Array in Geometry2D.intersect_polygons(polygon, clip):
 				draw_colored_polygon(cropped, Color(tint, .40))
 				cropped.append(cropped[0])
 				draw_polyline(cropped, tint, 1.15)
+	_draw_loot_overlay(box, source, world_position, clip)
+	var pin := _map_point(world_position, source, box).clamp(box.position + Vector2.ONE * 9, box.end - Vector2.ONE * 9)
+	_draw_player(pin)
+	draw_rect(box, GOLD, false)
+	var north := Vector2(box.end.x - 11, box.position.y + 11)
+	draw_circle(north, 8, PAPER)
+	draw_string(FONT, north + Vector2(-3, 3), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, FRAME)
+
+
+func _draw_loot_overlay(box: Rect2, source: Rect2, here: Vector2, clip: PackedVector2Array) -> void:
+	if not is_instance_valid(houses):
+		return
+	if expanded:
+		var boundary := PackedVector2Array()
+		for index in 64:
+			var angle := TAU * float(index) / 64.0
+			var offset := Vector2(cos(angle), sin(angle)) * LOOT_RADIUS
+			boundary.append(_map_point(here + offset, source, box))
+		for region: PackedVector2Array in Geometry2D.intersect_polygons(boundary, clip):
+			draw_colored_polygon(region, Color(LOOT_GOLD, .15))
+		var inner := box.grow(-1.0)
+		for index in range(0, boundary.size(), 2):
+			var a := boundary[index]
+			var b := boundary[index + 1]
+			if inner.has_point(a) and inner.has_point(b):
+				draw_line(a, b, Color("#574023"), 3.0, true)
+				draw_line(a, b, LOOT_GOLD, 1.5, true)
+
+	var points: PackedVector2Array = houses.lootable_positions(here, LOOT_RADIUS,
+		-1 if expanded else COMPACT_LOOT_LIMIT)
+	for world: Vector2 in points:
+		var point := _map_point(world, source, box)
+		if box.grow(-7.0).has_point(point):
+			_draw_house_marker(point)
+
+
+func _draw_house_marker(at: Vector2) -> void:
+	var radius := 5.3 if expanded else 4.4
+	var shape := PackedVector2Array([at + Vector2(0, -radius), at + Vector2(radius, 0),
+		at + Vector2(0, radius), at + Vector2(-radius, 0)])
+	draw_colored_polygon(shape, LOOT_GOLD)
+	shape.append(shape[0])
+	draw_polyline(shape, Color("#513017"), 1.6, true)
+
+
+func _map_point(world: Vector2, source: Rect2, box: Rect2) -> Vector2:
+	var pixel := (world + WORLD_ORIGIN) / METERS_PER_PIXEL
+	return box.position + (pixel - source.position) / source.size * box.size
+
+
+func _draw_player(pin: Vector2) -> void:
 	var heading := -player.global_basis.z
 	var forward := Vector2(heading.x, heading.z).normalized()
 	var side := forward.orthogonal()
-	var pin := box.get_center()
-	var arrow := PackedVector2Array([pin + forward*8, pin-forward*4+side*4,
-		pin-forward*1.5, pin-forward*4-side*4])
+	var marker_scale := 1.45 if expanded else 1.0
+	if expanded:
+		draw_circle(pin, 11.0, Color("#4c382cae"))
+	var arrow := PackedVector2Array([pin + forward * 8 * marker_scale,
+		pin + (-forward + side) * 4 * marker_scale,
+		pin - forward * 1.5 * marker_scale,
+		pin + (-forward - side) * 4 * marker_scale])
 	draw_colored_polygon(arrow, Color("#fff0cd"))
 	arrow.append(arrow[0])
-	draw_polyline(arrow,Color("#202728"),1.0)
-	draw_rect(box, Color("#ae8f58"),false,1)
-	draw_circle(Vector2(box.end.x-10,box.position.y+10),8,Color("#e0cfa7"))
-	draw_string(FONT,Vector2(box.end.x-13,box.position.y+12),"N",HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("#332923"))
+	draw_polyline(arrow, Color("#202728"), 1.2)
+
+
+func _draw_legend(box: Rect2) -> void:
+	if box.size.x < 148.0:
+		return
 	for i in CLUBS.NAMES.size():
-		var x := 8.0 + i*76.0
-		draw_rect(Rect2(x,MAP_SIZE+14,7,7),CLUBS.COLORS[i])
-		draw_string(FONT,Vector2(x+11,MAP_SIZE+22),CLUBS.MAP_LABELS[i],HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("#eae1c9"))
+		var x := box.position.x + 4.0 + i * 76.0
+		draw_rect(Rect2(x, box.end.y + 8, 7, 7), CLUBS.COLORS[i])
+		draw_string(FONT, Vector2(x + 11, box.end.y + 16), CLUBS.MAP_LABELS[i],
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PAPER)
+	if expanded and box.size.x > 390.0:
+		var legend := "Lootable home · %d m search radius" % roundi(LOOT_RADIUS)
+		var width := FONT.get_string_size(legend, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+		var position := Vector2(box.end.x - width - 9, box.end.y + 16)
+		_draw_house_marker(position + Vector2(-12, -4))
+		draw_string(FONT, position, legend, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PAPER)

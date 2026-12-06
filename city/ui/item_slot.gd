@@ -1,0 +1,78 @@
+extends Button
+
+signal item_dropped(item: String, from_slot: int, to_slot: int)
+
+const Sprites := preload("res://city/ui/item_sprites.gd")
+const FONT := preload("res://city/civic/street_font.tres")
+const PAPER := Color("#f2dfbb")
+
+var item := ""
+var count := 0
+var quick_index := -1
+var highlighted := false
+
+
+func _ready() -> void:
+	custom_minimum_size = Vector2(46, 46)
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if not item.is_empty() or quick_index >= 0 else Control.CURSOR_ARROW
+	focus_mode = Control.FOCUS_ALL if not item.is_empty() or quick_index >= 0 else Control.FOCUS_NONE
+	if not item.is_empty():
+		tooltip_text = "%s ×%d" % [item, count]
+	elif quick_index >= 0:
+		tooltip_text = "Quickbar slot %d" % (quick_index + 1)
+	add_theme_stylebox_override("normal", _frame(Color("#392e29"), Color("#7b6251"), 1))
+	add_theme_stylebox_override("hover", _frame(Color("#584335"), Color("#d2a779"), 1))
+	add_theme_stylebox_override("pressed", _frame(Color("#614835"), Color("#efcd9c"), 1))
+	var outline := _frame(Color.TRANSPARENT, PAPER, 2)
+	outline.draw_center = false
+	add_theme_stylebox_override("focus", outline)
+
+
+func _draw() -> void:
+	if highlighted:
+		draw_rect(Rect2(Vector2(2, 2), size - Vector2(4, 4)), Color("#bc91685d"))
+		draw_rect(Rect2(Vector2.ONE, size - Vector2.ONE * 2), PAPER, false, 1.5)
+	var texture := Sprites.texture_for(item)
+	if texture != null:
+		var side := minf(size.x, size.y) - 10.0
+		draw_texture_rect(texture, Rect2((size - Vector2.ONE * side) * .5, Vector2.ONE * side), false)
+	if quick_index >= 0:
+		_number(str(quick_index + 1), Vector2(5, 14))
+	if count > 1:
+		var label := "99+" if count > 99 else str(count)
+		var width := FONT.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		_number(label, Vector2(size.x - width - 4, size.y - 5))
+
+
+func _number(label: String, at: Vector2) -> void:
+	draw_string(FONT, at + Vector2.ONE, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#201817"))
+	draw_string(FONT, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, PAPER)
+
+
+func _get_drag_data(_at: Vector2) -> Variant:
+	if item.is_empty():
+		return null
+	var preview := TextureRect.new()
+	preview.texture = Sprites.texture_for(item)
+	preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	preview.custom_minimum_size = Vector2(32, 32)
+	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	set_drag_preview(preview)
+	return {"inventory_item": item, "from_slot": quick_index}
+
+
+func _can_drop_data(_at: Vector2, data: Variant) -> bool:
+	return data is Dictionary and data.has("inventory_item") and data.has("from_slot") 		and (quick_index >= 0 or data.from_slot >= 0)
+
+
+func _drop_data(_at: Vector2, data: Variant) -> void:
+	item_dropped.emit(data.inventory_item, data.from_slot, quick_index)
+
+
+func _frame(fill: Color, border: Color, width: int) -> StyleBoxFlat:
+	var frame := StyleBoxFlat.new()
+	frame.bg_color = fill
+	frame.border_color = border
+	frame.set_border_width_all(width)
+	return frame

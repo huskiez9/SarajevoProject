@@ -47,17 +47,8 @@ const STREET_SETTINGS := [
 ]
 
 var player: CharacterBody3D
-var guide: VBoxContainer
-var prompt: Label
-var panel: PanelContainer
-var menu: Label
-var support: Label
 var active := -1
-var open_stall := -1
-var showing_bag := false
-var wallet := 32
-var bag: Dictionary = {}
-var message := ""
+var supporter_area := ""
 var stands: Dictionary = {}
 var furniture: Dictionary = {}
 var street_settings: Dictionary = {}
@@ -91,23 +82,6 @@ func _ready() -> void:
 		art.albedo_texture = picture
 		art.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		pictures.append(art)
-	prompt = Label.new()
-	support = Label.new()
-	guide.add_child(prompt)
-	guide.add_child(support)
-	panel = PanelContainer.new()
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var background := StyleBoxFlat.new()
-	background.bg_color = Color("#1e292bea")
-	background.content_margin_left = 14
-	background.content_margin_right = 14
-	background.content_margin_top = 10
-	background.content_margin_bottom = 10
-	panel.add_theme_stylebox_override("panel", background)
-	menu = Label.new()
-	panel.add_child(menu)
-	guide.add_child(panel)
-	panel.hide()
 
 func _physics_process(delta: float) -> void:
 	refresh -= delta
@@ -131,69 +105,19 @@ func _physics_process(delta: float) -> void:
 					continue
 				active = id
 				closest = distance
-	if open_stall != active:
-		open_stall = -1
-	if player.flying or player.tram_car >= 0:
-		showing_bag = false
-	prompt.text = "" if active < 0 or open_stall >= 0 or showing_bag else "E  Browse %s    I  Bag" % STALLS[active][0]
-	_update_menu()
 
-func _input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo or not is_instance_valid(player):
-		return
-	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or player.flying or player.tram_car >= 0:
-		return
-	var key: int = event.physical_keycode
-	if key == KEY_ESCAPE and (showing_bag or open_stall >= 0):
-		showing_bag = false
-		open_stall = -1
-	elif key == KEY_I:
-		showing_bag = not showing_bag
-		open_stall = -1
-	elif key == KEY_E and active >= 0:
-		showing_bag = false
-		open_stall = -1 if open_stall == active else active
-		message = ""
-	elif open_stall >= 0 and key >= KEY_1 and key <= KEY_3:
-		_purchase(key - KEY_1)
-	else:
-		return
-	get_viewport().set_input_as_handled()
 
-func _purchase(index: int) -> void:
-	var products: Array = GOODS[STALLS[open_stall][3]]
-	if index >= products.size():
-		return
-	var item: String = products[index][0]
-	var price: int = products[index][1]
-	if wallet < price:
-		message = "You need %d more KM." % (price - wallet)
-		return
-	wallet -= price
-	bag[item] = int(bag.get(item, 0)) + 1
-	message = "Added %s to your bag." % item
+func market_prompt() -> String:
+	return "" if active < 0 else "E  Browse " + stall_title(active)
 
-func _update_menu() -> void:
-	panel.visible = open_stall >= 0 or showing_bag
-	if not panel.visible:
-		return
-	var lines := PackedStringArray()
-	if showing_bag:
-		lines.append("Bag    %d KM" % wallet)
-		for item: String in bag:
-			lines.append("%s  ×%d" % [item, bag[item]])
-		if bag.is_empty():
-			lines.append("Your bag is empty.")
-		lines.append("I / Esc  Close")
-	else:
-		lines.append("%s    %d KM" % [STALLS[open_stall][0], wallet])
-		var products: Array = GOODS[STALLS[open_stall][3]]
-		for index in products.size():
-			lines.append("%d  %s    %d KM" % [index + 1, products[index][0], products[index][1]])
-		if not message.is_empty():
-			lines.append(message)
-		lines.append("E / Esc  Close    I  Bag")
-	menu.text = "\n".join(lines)
+
+func stall_title(stall: int) -> String:
+	return STALLS[stall][0]
+
+
+func stall_goods(stall: int) -> Array:
+	return GOODS[STALLS[stall][3]]
+
 
 func _place_nearby() -> void:
 	for id in STALLS.size():
@@ -215,7 +139,7 @@ func _place_nearby() -> void:
 			if root:
 				street_settings[id] = root
 				_build_street_setting(root, site[2])
-	support.text = ""
+	supporter_area = ""
 	var best := 39.0
 	for i in GROUPS.size():
 		var group: Array = GROUPS[i]
@@ -233,7 +157,7 @@ func _place_nearby() -> void:
 					labels[id] = root
 					_graffiti(root, group[1])
 			if labels.has(id) and horizontal < best and absf(labels[id].position.y - player.position.y) < 8.0:
-				support.text = "%s supporter block" % group[0]
+				supporter_area = "%s supporter block" % group[0]
 				best = horizontal
 
 func _grounded(at: Vector3, orientation: float, radius: float) -> Node3D:

@@ -1,5 +1,7 @@
 shader_type spatial;
 
+global uniform float city_night;
+
 uniform sampler2D material_tile : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
 uniform sampler2D facade_panel : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
 uniform sampler2D upper_facade_panel : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
@@ -97,6 +99,20 @@ void vertex() {
 	world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 }
 
+float aperture(vec2 uv, vec2 center, vec2 radius) {
+	vec2 edge = radius - abs(uv - center);
+	return smoothstep(0.0, .027, min(edge.x, edge.y));
+}
+
+vec3 lit_pane(vec2 uv, vec2 cell, float wall, float alpha) {
+	float selector = coarse_noise(cell * vec2(9.13, 16.4) + vec2(wall * 1.71, wall * 2.37));
+	float chosen = step(.68, selector);
+	float pane = aperture(uv, vec2(.50,.51), vec2(.163,.229));
+	float muntin = .48 + .52 * smoothstep(.019,.052,abs(uv.x-.5));
+	vec3 warmth = mix(vec3(1.00,.38,.10), vec3(.83,.73,.48), clamp((selector-.68)*2.75,0.0,1.0));
+	return warmth * chosen * pane * muntin * alpha * smoothstep(.16,.83,city_night) * 1.20;
+}
+
 void fragment() {
 	vec3 axes = abs(normalize(world_normal));
 	vec2 plan = world_position.xz;
@@ -118,7 +134,7 @@ void fragment() {
 	if (detail_strength > 0.0) {
 		vec3 textile = project_world ? aligned_texture(detail_tile, world_position, axes, detail_scale)
 			: texture(detail_tile, coords / detail_scale).rgb;
-		base = mix(base, textile, detail_strength);
+		base = mix(base, textile, detail_strength * .68);
 	}
 	if (use_house_colors) {
 		vec2 plot_uv = (plan + vec2(8192.0, 6144.0)) / 12288.0;
@@ -171,7 +187,7 @@ void fragment() {
 	float grass_grain = coarse_noise(plan * 2.8);
 	float grass_patches = coarse_noise(plan * .22 + vec2(21.0, 7.0));
 	vec3 grass_colors = mix(vec3(.70,.92,.73), vec3(1.00,1.11,.94), grass_patches);
-	base *= mix(vec3(1.0), grass_colors * (.90 + grass_grain * .18), grass_mask);
+	base *= mix(vec3(1.0), grass_colors * (.94 + grass_grain * .10), grass_mask);
 	if (unpaved_ground) {
 		float hillside = smoothstep(51.0, 145.0, world_position.y);
 		float vegetation = coarse_noise(plan * .037) * .72 + coarse_noise(plan * .21) * .28;
@@ -202,7 +218,9 @@ void fragment() {
 		base *= 1.0 - low_wall * (.45 + weathering);
 	}
 	float downspout = coarse_noise(coords * vec2(3.1,.26));
-	base *= material_color * (.88 + .25 * stain);
+	base *= material_color * (.94 + .13 * stain);
+	vec3 window_light = vec3(0.0);
+	float wall_id = floor(dot(plan, normalize(world_normal.xz + vec2(.00001))) * .53 + .5);
 	int building_style = large_style_code;
 	if (panel_style != 0 && !stadium && building_style == 0) {
 		float story_height = panel_style == 3 ? 3.8 : (panel_style == 4 ? 2.72 : 3.05);
@@ -226,6 +244,7 @@ void fragment() {
 		float present = period_facade ? step(.08, bay_pattern) : step(1.0 - density, bay_pattern);
 		float visual_weight = present * step(0.0, UV.y) * in_frame * .90;
 		base = mix(base, trim.rgb, trim.a * visual_weight);
+		window_light = lit_pane(window_uv, vec2(bay, row), wall_id, trim.a * visual_weight);
 		if (panel_style == 2) {
 			float band = smoothstep(.075,.11,fract(unit.y)) * (1.0-smoothstep(.12,.145,fract(unit.y)));
 			base *= 1.0 + band*.12;
@@ -252,6 +271,7 @@ void fragment() {
 			base = mix(base, stone, bay_panel * mural_zone * (building_style == 3 ? .49 : .24));
 		} else if ((story > .0 || divider > 1.0) && coarse_noise(vec2(bay, story * 11.0)) > .43) {
 			base = mix(base, window.rgb, window.a * .75);
+			window_light = lit_pane(pos, vec2(bay, story), wall_id, window.a * .83);
 		}
 		float course = 1.0 - smoothstep(.055, .13, abs(pos.y - .09));
 		float major_course = 1.0 - smoothstep(.09, .23, abs(level - 3.47));
@@ -291,6 +311,6 @@ void fragment() {
 		base *= mix(vec3(1.0), tier_tint * (1.0 + .23*molding - .20*shadow + pilaster*.13*design), upper);
 	}
 	ALBEDO = base;
-	EMISSION = base * material_glow;
+	EMISSION = base * material_glow + window_light;
 	ROUGHNESS = roughness;
 }
