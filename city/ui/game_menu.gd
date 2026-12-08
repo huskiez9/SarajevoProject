@@ -1,6 +1,7 @@
 extends Control
 
 signal graphics_changed(level: int)
+signal render_distance_changed(meters: int)
 
 const HudSettings := preload("res://city/ui/hud_settings.gd")
 const Inventory := preload("res://city/ui/inventory.gd")
@@ -29,6 +30,7 @@ var minimap: Minimap
 var hotbar: Control
 var title_camera: Camera3D
 var title_angle := -.70
+var render_distance_save := Timer.new()
 var start_in_menu := false
 
 var screen: Screen = Screen.PLAY
@@ -69,6 +71,10 @@ var wipe_backwards := false
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	render_distance_save.one_shot = true
+	render_distance_save.wait_time = .28
+	render_distance_save.timeout.connect(settings.save_values)
+	add_child(render_distance_save)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	inventory.changed.connect(_update_hotbar)
 	houses.caught_by_guard.connect(_caught, CONNECT_DEFERRED)
@@ -491,6 +497,8 @@ func _build_screen() -> void:
 		_slider("Minimap size", settings.map_scale, HudSettings.MAP_MIN, HudSettings.MAP_MAX, _set_map_scale)
 		_slider("Menu text size", settings.menu_text_scale, HudSettings.TEXT_MIN, HudSettings.TEXT_MAX, _set_menu_text_scale)
 		_graphics_options()
+		_slider("Render distance", settings.render_distance, HudSettings.DISTANCE_MIN, HudSettings.DISTANCE_MAX,
+			_set_render_distance, HudSettings.DISTANCE_STEP, "m")
 		_button("Reset sizes", _reset_sizes)
 		_button("Back", func() -> void: _navigate(settings_return)).grab_focus()
 
@@ -641,6 +649,12 @@ func _describe_graphics(label: Label, level: int) -> void:
 		roundi(float(HudSettings.GRAPHICS[level].resolution) * 100.0), style[level]]
 
 
+func _set_render_distance(value: float) -> void:
+	settings.render_distance = roundi(value)
+	render_distance_save.start()
+	render_distance_changed.emit(settings.render_distance)
+
+
 func _reset_sizes() -> void:
 	settings.hud_scale = 1.0
 	settings.map_scale = 1.0
@@ -677,7 +691,8 @@ func _button(label: String, action: Callable) -> Button:
 	return button
 
 
-func _slider(label: String, value: float, minimum: float, maximum: float, apply: Callable) -> void:
+func _slider(label: String, value: float, minimum: float, maximum: float, apply: Callable,
+		step := .05, units := "%") -> void:
 	var group := VBoxContainer.new()
 	group.add_theme_constant_override("separation", 4)
 	content.add_child(group)
@@ -687,19 +702,23 @@ func _slider(label: String, value: float, minimum: float, maximum: float, apply:
 	title.text = label
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(title)
-	var percentage := Label.new()
-	percentage.text = "%d%%" % roundi(value * 100.0)
-	row.add_child(percentage)
+	var amount := Label.new()
+	amount.text = _slider_value(value, units)
+	row.add_child(amount)
 	var slider := HSlider.new()
 	slider.custom_minimum_size = Vector2(265, 25)
 	slider.min_value = minimum
 	slider.max_value = maximum
-	slider.step = .05
+	slider.step = step
 	slider.value = value
 	slider.value_changed.connect(func(new_value: float) -> void:
-		percentage.text = "%d%%" % roundi(new_value * 100.0)
+		amount.text = _slider_value(new_value, units)
 		apply.call(new_value))
 	group.add_child(slider)
+
+
+func _slider_value(value: float, units: String) -> String:
+	return "%d%%" % roundi(value * 100.0) if units == "%" else "%d %s" % [roundi(value), units]
 
 
 func _settings_card() -> StyleBoxFlat:

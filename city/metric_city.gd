@@ -5,6 +5,9 @@ const OUTSKIRT_STOPS := ["Čengić vila", "Otoka", "Alipašin Most", "Stup", "Il
 const VISIBLE_RADIUS := 2
 const COMPATIBILITY_RADIUS := 1
 const STREAM_INTERVAL := .065
+const VIEW_REFRESH_DISTANCE := 110.0
+const VIEW_UNLOAD_MARGIN := 155.0
+const TITLE_MIN_DISTANCE := 1400.0
 const DISTRICT_PATH := "res://city/districts/"
 const ARCHITECTURE_PATH := "res://city/architecture/"
 const FRONTAGE_PATH := "res://city/frontages/"
@@ -71,7 +74,9 @@ var collision_area := Rect2i()
 var visible_radius := VISIBLE_RADIUS
 var graphics := HudSettings.new()
 var show_ground_detail := true
-var camera_distance := 4500.0
+var camera_distance := float(HudSettings.DEFAULT_RENDER_DISTANCE)
+var view_center := Vector2.INF
+var view_update := Timer.new()
 var stream_time := 0.0
 var failed_districts: Dictionary[Vector2i, bool] = {}
 var last_safe_position: Vector3
@@ -86,6 +91,11 @@ var last_tree_refresh := Vector3(INF,INF,INF)
 
 func _ready() -> void:
 	graphics.load_values()
+	view_update.one_shot = true
+	view_update.wait_time = .25
+	view_update.process_mode = Node.PROCESS_MODE_ALWAYS
+	view_update.timeout.connect(func() -> void: _update_districts(_tile_at(player.position), 0.0))
+	add_child(view_update)
 	var plant_file := "res://city/urban_plants.json"
 	if FileAccess.file_exists(plant_file):
 		understory = JSON.parse_string(FileAccess.get_file_as_string(plant_file))
@@ -206,7 +216,7 @@ func _add_hud() -> void:
 	camera.name = "TitleCamera"
 	camera.position = Vector3(751, 219, -575)
 	camera.fov = 57.0
-	camera.far = camera_distance
+	camera.far = maxf(TITLE_MIN_DISTANCE, camera_distance)
 	add_child(camera)
 	camera.look_at(Vector3(-82, 70, -76))
 	var menu := GameMenu.new()
@@ -231,6 +241,7 @@ func _add_hud() -> void:
 	menu.houses = houses
 	menu.settings = graphics
 	menu.graphics_changed.connect(_apply_graphics)
+	menu.render_distance_changed.connect(_apply_render_distance)
 	layer.add_child(menu)
 
 func _apply_graphics(level: int) -> void:
@@ -240,7 +251,6 @@ func _apply_graphics(level: int) -> void:
 	var resize_districts := next_radius != visible_radius
 	visible_radius = next_radius
 	show_ground_detail = preset.detail
-	camera_distance = preset.far
 	get_viewport().scaling_3d_scale = preset.resolution
 	get_viewport().msaa_3d = Viewport.MSAA_2X if level == 2 and not compatibility else Viewport.MSAA_DISABLED
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if level > 0 else Viewport.SCREEN_SPACE_AA_DISABLED
@@ -248,18 +258,29 @@ func _apply_graphics(level: int) -> void:
 	atmosphere.environment.ssao_enabled = forward_plus and level > 0
 	atmosphere.environment.glow_enabled = level > 0
 	$EveningSun.shadow_enabled = preset.shadows
-	$EveningSun.directional_shadow_max_distance = preset.shadow_distance
+
 	street_lighting.set_active_limit(preset.lights)
-	$Player/Eyes.far = camera_distance
-	var title_camera := get_node_or_null("TitleCamera") as Camera3D
-	if title_camera != null:
-		title_camera.far = camera_distance
+	_apply_render_distance(graphics.render_distance)
 	if houses != null:
 		houses.set_door_light_enabled(level > 0)
 	if resize_districts and not loaded.is_empty():
 		_update_districts(_tile_at(player.position))
 	for coord: Vector2i in loaded:
 		_sync_district_detail(loaded[coord], coord)
+
+
+func _apply_render_distance(meters: int) -> void:
+	var next := float(clampi(meters, HudSettings.DISTANCE_MIN, HudSettings.DISTANCE_MAX))
+	var changed := next != camera_distance
+	camera_distance = next
+	$Player/Eyes.far = camera_distance
+	$EveningSun.directional_shadow_max_distance = minf(
+		HudSettings.GRAPHICS[graphics.graphics_level].shadow_distance, camera_distance * .15)
+	var title_camera := get_node_or_null("TitleCamera") as Camera3D
+	if title_camera != null:
+		title_camera.far = maxf(TITLE_MIN_DISTANCE, camera_distance)
+	if changed and not loaded.is_empty():
+		view_update.start()
 
 
 func _process(delta: float) -> void:
@@ -285,7 +306,9 @@ func _process(delta: float) -> void:
 		if not previous_supporter_area.is_empty():
 			context.show_notice(previous_supporter_area, 4.5)
 	var changed_tile := current != center
-	if changed_tile or _nearby_collision_area() != collision_area:
+	var here := Vector2(player.position.x, player.position.z)
+	if changed_tile or _nearby_collision_area() != collision_area \
+			or here.distance_squared_to(view_center) > VIEW_REFRESH_DISTANCE ** 2:
 		_update_districts(current)
 	_keep_player_on_loaded_ground(current)
 	if changed_tile or player.position.distance_squared_to(last_tree_refresh) > 25.0:
@@ -306,33 +329,46 @@ func _nearby_collision_area() -> Rect2i:
 	var opposite := _tile_at(player.position + margin)
 	return Rect2i(corner, opposite - corner + Vector2i.ONE)
 
-func _update_districts(current: Vector2i) -> void:
+func _update_districts(current: Vector2i, unload_margin := VIEW_UNLOAD_MARGIN) -> void:
 	center = current
+	view_center = Vector2(player.position.x, player.position.z)
 	collision_area = _nearby_collision_area()
 	loading_queue.clear()
 	for coord: Vector2i in loaded.keys():
-		var offset := coord - center
-		var distance := maxi(absi(offset.x), absi(offset.y))
+		if collision_area.has_point(coord):
+			continue
 		var district: MeshInstance3D = loaded[coord]
-		if distance > visible_radius:
+		if not _district_in_view(coord, unload_margin):
 			_unload_district(coord)
-		elif not collision_area.has_point(coord):
+		else:
 			_set_district_collidable(district, false)
 
-	# The player needs the current tile before physics runs. Other visible tiles
-	# can wait, except for a neighboring tile we're about to walk into.
-	_load_district(current, true)
+	# Keep ground and neighboring collision tiles loaded even at the minimum view distance.
+	for x in range(collision_area.position.x, collision_area.end.x):
+		for z in range(collision_area.position.y, collision_area.end.y):
+			_load_district(Vector2i(x, z), true)
 	for x in range(-visible_radius, visible_radius + 1):
 		for z in range(-visible_radius, visible_radius + 1):
 			var coord := center + Vector2i(x, z)
-			if coord == current or not available.has(coord) or failed_districts.has(coord):
+			if not available.has(coord) or failed_districts.has(coord) or loaded.has(coord):
 				continue
-			if collision_area.has_point(coord):
-				_load_district(coord, true)
-			elif not loaded.has(coord):
+			if _district_in_view(coord):
 				loading_queue.append(coord)
 	loading_queue.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
-		return a.distance_squared_to(current) < b.distance_squared_to(current))
+		return _distance_to_district(a) < _distance_to_district(b))
+
+
+func _district_in_view(coord: Vector2i, margin := 0.0) -> bool:
+	var offset := coord - center
+	return maxi(absi(offset.x), absi(offset.y)) <= visible_radius \
+		and _distance_to_district(coord) <= (camera_distance + margin) ** 2
+
+
+func _distance_to_district(coord: Vector2i) -> float:
+	var lower := Vector2(coord) * tile_size
+	var nearest := view_center.clamp(lower, lower + Vector2.ONE * tile_size)
+	return view_center.distance_squared_to(nearest)
+
 
 func _unload_district(coord: Vector2i) -> void:
 	var district: MeshInstance3D = loaded.get(coord)
@@ -656,6 +692,7 @@ func _restore_checkpoint(config: ConfigFile, apply_inventory: Callable) -> bool:
 
 
 func _prepare_relocation(tile: Vector2i) -> Dictionary:
+	view_update.stop()
 	var tree := get_tree()
 	var state := {"paused": tree.paused, "player_physics": player.is_physics_processing()}
 	set_process(false)

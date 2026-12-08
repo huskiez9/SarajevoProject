@@ -5,7 +5,11 @@ const STREET_LAMPS := preload("res://city/civic/street_lamps.json")
 const CELL_SIZE := 48.0
 const SPAWN_RADIUS := 83.0
 const DESPAWN_RADIUS := 114.0
-const MAX_PEDESTRIANS := 32
+const MAX_PEDESTRIANS := 40
+const NEIGHBORHOOD_DENSITY := 1
+const AVENUE_DENSITY := 3
+const PARK_DENSITY := 4
+const PLAZA_DENSITY := 5
 const HEIGHTS := [1.59, 1.70, 1.67, 1.84, 1.80, 1.59, 1.72, 1.24, 1.70, 1.76]
 const WALK_SPEEDS := [.79, .86, 1.20, 1.34, 1.14, 1.31, 1.40, 1.27, 1.13, 1.22]
 # Public gathering places on the playable map, centered on the pavement.
@@ -14,6 +18,23 @@ const PLAZAS := [
 	Vector3(-327, 53.8, -121), Vector3(-730, 50.2, 107), Vector3(-1785, 44.6, 193),
 	Vector3(-2415, 32.1, -245), Vector3(-4435, 20.1, 720), Vector3(-5014, 16.5, 839),
 	Vector3(-6590, 7.1, 1118), Vector3(-9776, -1.8, 2734),
+	Vector3(-1274.49, 43.23, -85.41), Vector3(-1289.60, 36.91, 164.37),
+	Vector3(-2553, 31.19, 217), Vector3(-2930, 29.41, 334),
+	Vector3(-4150, 22.41, 627), Vector3(-5642, 13.15, 939),
+	Vector3(-3444, 30.60, 1112), Vector3(-1602.5, 71.92, -1847),
+]
+
+# The path points follow the park entrances and trackside promenade already built in the city.
+const PARK_PATHS := [
+	[Vector3(-1720, 95.68, -2044), Vector3(-1726, 95.60, -2058),
+		Vector3(-1734, 94.15, -2062), Vector3(-1740, 92.75, -2078),
+		Vector3(-1745, 91.55, -2087)],
+	[Vector3(-1457, 75.78, -2036), Vector3(-1458, 75.51, -2016),
+		Vector3(-1485, 76.09, -2008), Vector3(-1492, 76.08, -1995),
+		Vector3(-1499, 76.22, -1981)],
+]
+const PARK_CLEARINGS := [
+	Vector3(-6087.75, 14.55, 1108.16), # Spomen park
 ]
 
 class Pedestrian extends Node3D:
@@ -31,7 +52,8 @@ var player: CharacterBody3D
 var atmosphere: Node
 var rng := RandomNumberGenerator.new()
 var seeds: Dictionary[Vector2i, PackedVector3Array] = {}
-var plaza_seeds: Dictionary[Vector2i, PackedVector3Array] = {}
+var public_seeds: Dictionary[Vector2i, PackedVector3Array] = {}
+var densities: Dictionary[Vector2i, int] = {}
 var groups: Dictionary[Vector2i, Array] = {}
 var refresh := 0.0
 var actor_count := 0
@@ -41,41 +63,62 @@ func _ready() -> void:
 	for tile: Array in STREET_LAMPS.data.values():
 		for lamp: Array in tile:
 			_register_seed(Vector3(lamp[0], lamp[1], lamp[2]))
-	# Stops provide a few public walking points even on blocks with sparse street lamps.
-	for stop: Dictionary in player.tram.stops:
-		var center: Vector3 = stop.position
-		for offset in [Vector3.ZERO, Vector3.LEFT * 6.0, Vector3.RIGHT * 6.0,
-				Vector3.FORWARD * 6.0, Vector3.BACK * 6.0]:
-			_register_seed(center + offset)
+	_register_avenues()
 	for plaza: Vector3 in PLAZAS:
-		for index in 20:
-			var angle := index * 2.39996
-			var radius := 3.5 + sqrt(index) * 3.55
-			var point := plaza + Vector3(cos(angle) * radius, 0, sin(angle) * radius)
-			_register_seed(point)
-			var cell := _cell(point)
-			if not plaza_seeds.has(cell):
-				plaza_seeds[cell] = PackedVector3Array()
-			plaza_seeds[cell].append(point)
+		_register_open_space(plaza, PLAZA_DENSITY)
+	for clearing: Vector3 in PARK_CLEARINGS:
+		_register_open_space(clearing, PARK_DENSITY)
+	for path: Array in PARK_PATHS:
+		for index in range(1, path.size()):
+			var first: Vector3 = path[index - 1]
+			var last: Vector3 = path[index]
+			var side := (last - first).cross(Vector3.UP).normalized()
+			var length := first.distance_to(last)
+			var samples := maxi(1, ceili(length / 4.0))
+			for sample in samples + 1:
+				var at := first.lerp(last, float(sample) / samples)
+				for offset in [-3.0, 0.0, 3.0]:
+					_register_seed(at + side * offset, PARK_DENSITY)
 
 
-func _register_seed(point: Vector3) -> void:
+func _register_avenues() -> void:
+	var tram: Node = player.tram
+	for index: int in tram.stops.size():
+		var center: Vector3 = tram.stops[index].position
+		_register_seed(center, AVENUE_DENSITY)
+		# Follow the major streets between stops, sampling pavement to either side of the tracks.
+		for distance: float in [-152.0, -115.0, -78.0, -40.0, 0.0, 40.0, 78.0, 115.0, 152.0]:
+			var at: Vector3 = tram.stop_view(index, distance)
+			var heading: Vector3 = tram.stop_view(index, distance + 3.0) - tram.stop_view(index, distance - 3.0)
+			var side := heading.cross(Vector3.UP).normalized()
+			for offset in [-13.0, -8.5, 8.5, 13.0]:
+				_register_seed(at + side * offset, AVENUE_DENSITY)
+
+
+func _register_open_space(center: Vector3, density: int) -> void:
+	for index in 20:
+		var angle := index * 2.39996
+		var radius := 3.5 + sqrt(index) * 3.55
+		_register_seed(center + Vector3(cos(angle) * radius, 0, sin(angle) * radius), density)
+
+
+func _register_seed(point: Vector3, density := NEIGHBORHOOD_DENSITY) -> void:
 	var cell := _cell(point)
 	if not seeds.has(cell):
 		seeds[cell] = PackedVector3Array()
 	seeds[cell].append(point)
+	if density == NEIGHBORHOOD_DENSITY:
+		return
+	var previous: int = densities.get(cell, 0)
+	if density > previous:
+		public_seeds[cell] = PackedVector3Array()
+		densities[cell] = density
+	if density >= previous:
+		public_seeds[cell].append(point)
 
 
 func _cell(point: Vector3) -> Vector2i:
 	return Vector2i(floori(point.x / CELL_SIZE), floori(point.z / CELL_SIZE))
-
-
-func _density(at: Vector3) -> int:
-	var point := Vector2(at.x, at.z)
-	for plaza: Vector3 in PLAZAS:
-		if point.distance_squared_to(Vector2(plaza.x, plaza.z)) < 68.0 ** 2:
-			return 5
-	return 1
 
 
 func _physics_process(delta: float) -> void:
@@ -142,16 +185,16 @@ func _populate() -> void:
 			continue
 		var anchors: PackedVector3Array = seeds[cell]
 		var group: Array = groups.get(cell, [])
-		var quota := _density(anchors[0])
+		var quota: int = densities.get(cell, NEIGHBORHOOD_DENSITY)
 		if group.size() >= quota:
 			continue
 		var styles := PackedInt32Array()
 		for pedestrian: Pedestrian in group:
 			styles.append(pedestrian.style)
-		var plaza: PackedVector3Array = plaza_seeds.get(cell, PackedVector3Array())
+		var public_points: PackedVector3Array = public_seeds.get(cell, PackedVector3Array())
 		var attempts := mini(anchors.size() * 2, 12)
 		for index in attempts:
-			var choices := plaza if not plaza.is_empty() and index < attempts * .67 else anchors
+			var choices := public_points if not public_points.is_empty() and index < attempts * .67 else anchors
 			var anchor := choices[rng.randi_range(0, choices.size() - 1)]
 			var point := anchor + Vector3(rng.randf_range(-3.0, 3.0), 0, rng.randf_range(-3.0, 3.0))
 			var distance := here.distance_squared_to(Vector2(point.x, point.z))
