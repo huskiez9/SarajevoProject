@@ -12,6 +12,7 @@ const BASE_SIZE := 174.0
 const FRAME := Color("#332923")
 const GOLD := Color("#ae8f58")
 const PAPER := Color("#e0cfa7")
+const MARKET_RED := Color("#ff4945")
 const LOOT_GOLD := Color("#ffe16a")
 const LOOT_RADIUS := 230.0
 const COMPACT_LOOT_LIMIT := 6
@@ -92,6 +93,7 @@ func _draw() -> void:
 		if shell.size.x > close_width + 140:
 			draw_string(FONT, Vector2(shell.end.x - close_width - 12, shell.position.y + 25),
 				close_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, PAPER)
+
 	else:
 		var side := compact_size()
 		box = Rect2(Vector2(5, 5), Vector2(side, side))
@@ -124,6 +126,7 @@ func _draw_landscape(box: Rect2, world_position: Vector2) -> void:
 				cropped.append(cropped[0])
 				draw_polyline(cropped, tint, 1.15)
 	_draw_loot_overlay(box, source, world_position, clip)
+	_draw_market_overlay(box, source, world_position)
 	if expanded and is_instance_valid(houses):
 		var job: Dictionary = houses.next_target()
 		if not job.is_empty():
@@ -169,6 +172,31 @@ func _draw_loot_overlay(box: Rect2, source: Rect2, here: Vector2, clip: PackedVe
 			_draw_house_marker(point)
 
 
+func _draw_market_overlay(box: Rect2, source: Rect2, here: Vector2) -> void:
+	if not is_instance_valid(houses):
+		return
+	var inner := box.grow(-9)
+	var closest := Vector2.ZERO
+	var distance := INF
+	for world in houses.market_positions():
+		var point := _map_point(world, source, box)
+		if inner.has_point(point):
+			_draw_market_marker(point)
+		var candidate: float = here.distance_to(world)
+		if candidate < distance:
+			distance = candidate
+			closest = point
+	if is_finite(distance) and not inner.has_point(closest):
+		var edge := closest.clamp(inner.position, inner.end)
+		_draw_market_marker(edge)
+
+
+func _draw_market_marker(at: Vector2) -> void:
+	draw_circle(at, 6.5, FRAME, true, -1.0, true)
+	draw_arc(at, 4.8, 0, TAU, 24, MARKET_RED, 2.1, true)
+	draw_circle(at, 1.5, MARKET_RED, true, -1.0, true)
+
+
 func _draw_house_marker(at: Vector2) -> void:
 	var radius := 5.3 if expanded else 4.4
 	var shape := PackedVector2Array([at + Vector2(0, -radius), at + Vector2(radius, 0),
@@ -208,8 +236,18 @@ func _draw_legend(box: Rect2) -> void:
 		draw_string(FONT, Vector2(x + 11, box.end.y + 16), CLUBS.MAP_LABELS[i],
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PAPER)
 	if expanded and box.size.x > 390.0:
-		var legend := "Lootable home · %d m search radius" % roundi(LOOT_RADIUS)
+		var night: bool = is_instance_valid(houses) and houses.atmosphere.is_night()
+		var legend := "Black market  ·  Trams closed" if night else "Lootable home · %d m search radius" % roundi(LOOT_RADIUS)
 		var width := FONT.get_string_size(legend, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
 		var position := Vector2(box.end.x - width - 9, box.end.y + 16)
-		_draw_house_marker(position + Vector2(-12, -4))
+		if night:
+			_draw_market_marker(position + Vector2(-12, -4))
+			var score := "Tonight %d KM  ·  Last night %d KM" % [
+				houses.inventory.score_for_night(houses.atmosphere.day_number), houses.inventory.target_for_night(houses.atmosphere.day_number)]
+			var score_width := FONT.get_string_size(score, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+			var score_x := box.get_center().x - score_width * .5
+			if score_x > box.position.x + 155 and score_x + score_width < position.x - 20:
+				draw_string(FONT, Vector2(score_x, position.y), score, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PAPER)
+		else:
+			_draw_house_marker(position + Vector2(-12, -4))
 		draw_string(FONT, position, legend, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PAPER)

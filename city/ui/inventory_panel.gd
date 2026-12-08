@@ -10,6 +10,7 @@ const MINIMUM_CELLS := 18
 var inventory: Inventory
 var products: Array
 var stall_id := -1
+var night_number := 0
 var cell_size := 46.0
 var selected_item := ""
 var wallet: Label
@@ -22,10 +23,11 @@ var feedback := Label.new()
 
 
 func setup(model: Inventory, stock: Array = [], stall := -1,
-		slot_size := 46.0, list_height := 146.0) -> void:
+		slot_size := 46.0, list_height := 146.0, night := 0) -> void:
 	inventory = model
 	products = stock
 	stall_id = stall
+	night_number = night
 	cell_size = slot_size
 	custom_minimum_size.x = 315.0
 	add_theme_constant_override("separation", 8)
@@ -88,7 +90,7 @@ func _theft_id(item: String) -> String:
 
 
 func _steal_product(item: String, button: Button) -> void:
-	if inventory.collect(_theft_id(item), item, 0):
+	if inventory.collect(_theft_id(item), item, night_number):
 		button.disabled = true
 		button.text = "Taken"
 		feedback.text = "Stole %s." % item
@@ -156,6 +158,8 @@ func _slot(parent: Container, item: String, quick_index := -1) -> ItemSlot:
 	cell.cell_size = cell_size
 	cell.item = item
 	cell.count = inventory.items.get(item, 0)
+	if inventory.stolen.has(item):
+		cell.resale_value = inventory.resale_price(item)
 	cell.quick_index = quick_index
 	cell.item_dropped.connect(_drop_item)
 	parent.add_child(cell)
@@ -164,7 +168,9 @@ func _slot(parent: Container, item: String, quick_index := -1) -> ItemSlot:
 
 func _select(item: String) -> void:
 	selected_item = item
-	selection.text = "Selected: %s" % item if not item.is_empty() else "Backpack is empty"
+	selection.text = item if not item.is_empty() else "Backpack is empty"
+	if inventory.stolen.has(item):
+		selection.text += "  ·  %d KM resale" % inventory.resale_price(item)
 	for cell: ItemSlot in grid.get_children():
 		cell.highlighted = not item.is_empty() and cell.item == item
 		cell.queue_redraw()

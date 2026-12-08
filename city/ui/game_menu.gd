@@ -476,7 +476,7 @@ func _build_screen() -> void:
 		if start_in_menu:
 			_button("Main menu", _return_to_title)
 		var keys := Label.new()
-		keys.text = "WASD Walk   Shift Run   Ctrl Sneak   Space Jump / Swim\n/ Flight   Q / E Down / Up\nI Inventory   M Map\n1–3 Tools   Click Use"
+		keys.text = "WASD Walk   Shift Run   C Toggle Sneak   Space Jump / Swim\n/ Flight   Q / E Down / Up\nI Inventory   M Map\n1–3 Tools   Click Use"
 		keys.add_theme_font_size_override("font_size", 11)
 		content.add_child(keys)
 	elif screen == Screen.SAVES:
@@ -499,7 +499,7 @@ func _build_screen() -> void:
 		var list_height := minf(slot_size * 3.0 + 8.0,
 			clampf(get_viewport_rect().size.y * .34, 124.0, 252.0))
 		inventory_panel.setup(inventory, market.stall_goods(shop_stall) if shopping else [],
-			shop_stall if shopping else -1, slot_size, list_height)
+			shop_stall if shopping else -1, slot_size, list_height, atmosphere.day_number if atmosphere.is_night() else 0)
 		_button("Back", func() -> void: _navigate(Screen.PLAY)).grab_focus()
 
 

@@ -7,6 +7,8 @@ enum Purchase { BOUGHT, TOO_EXPENSIVE, SAVE_FAILED }
 const SAVE_PATH := "user://inventory.cfg"
 const STARTING_CASH := 32
 const SLOT_COUNT := 3
+const Heists := preload("res://city/civic/landmark_heists.gd")
+const HouseLoot := preload("res://city/civic/house_loot.gd")
 const Sprites := preload("res://city/ui/tool_sprites.gd")
 
 var saves_directory := "user://saves"
@@ -15,6 +17,11 @@ var cash := STARTING_CASH
 var items: Dictionary[String, int] = {}
 var slots := PackedStringArray(Sprites.START_TOOLS)
 var claimed: Dictionary[String, bool] = {}
+var stolen: Dictionary[String, int] = {}
+var scored_night := 0
+var night_score := 0
+var previous_night_score := 0
+var current_day := 1
 
 
 func load_values() -> void:
@@ -54,7 +61,41 @@ func _apply_values(config: ConfigFile) -> void:
 		for id: Variant in collected:
 			if id is String and collected[id] == true:
 				claimed[id] = true
+	stolen.clear()
+	var saved_stolen: Variant = null
+	if config.has_section_key("inventory", "stolen"):
+		saved_stolen = config.get_value("inventory", "stolen")
+	if saved_stolen is Dictionary:
+		for item: Variant in saved_stolen:
+			if item is String and saved_stolen[item] is int and saved_stolen[item] > 0 and items.has(item):
+				stolen[item] = mini(items[item], saved_stolen[item])
+	elif saved_stolen == null:
+		_restore_stolen_from_claims()
+	var legacy_night := int(config.get_value("inventory", "sale_night", 0))
+	scored_night = maxi(0, int(config.get_value("inventory", "scored_night", legacy_night)))
+	var legacy_score := int(config.get_value("inventory", "night_sales", 0))
+	night_score = maxi(0, int(config.get_value("inventory", "night_score", legacy_score)))
+	previous_night_score = maxi(0, int(config.get_value("inventory", "previous_night_score", 0)))
+	current_day = maxi(1, int(config.get_value("inventory", "current_day", legacy_night + 1)))
 	changed.emit()
+
+
+func _restore_stolen_from_claims() -> void:
+	for id in claimed:
+		var item := ""
+		var parts := id.split(":")
+		if parts.size() == 2 and parts[0] == "landmark-heist":
+			var job := parts[1].to_int() - 1
+			if job >= 0 and job < Heists.JOBS.size():
+				item = Heists.JOBS[job][1]
+		elif id.begins_with("mosque:bascarsija:shoes:"):
+			item = "Shoes"
+		elif parts.size() == 3 and parts[0] == "stall":
+			item = parts[2]
+		elif parts.size() == 2 and parts[0].is_valid_int() and parts[1].is_valid_int() and parts[1].to_int() in [0, 2]:
+			item = HouseLoot.entry(parts[0].to_int(), parts[1].to_int())[0]
+		if items.has(item) and stolen.get(item, 0) < items[item]:
+			stolen[item] = stolen.get(item, 0) + 1
 
 
 func buy(item: String, price: int) -> Purchase:
@@ -96,21 +137,90 @@ func assign(item: String, slot: int) -> bool:
 	return true
 
 
-func collect(id: String, item: String, money: int) -> bool:
-	if claimed.has(id):
+func collect(id: String, item: String, night: int) -> bool:
+	if item.is_empty() or claimed.has(id):
 		return false
 	var next_items := items.duplicate()
-	if not item.is_empty():
-		next_items[item] = next_items.get(item, 0) + 1
+	next_items[item] = next_items.get(item, 0) + 1
 	var next_claims := claimed.duplicate()
 	next_claims[id] = true
-	if not _save(cash + money, next_items, slots, next_claims):
+	var next_stolen := stolen.duplicate()
+	next_stolen[item] = next_stolen.get(item, 0) + 1
+	var config := _inventory_config(cash, next_items, slots, next_claims)
+	config.set_value("inventory", "stolen", next_stolen)
+	var score := score_for_night(night) + resale_price(item)
+	var target := target_for_night(night)
+	if night > 0:
+		config.set_value("inventory", "scored_night", night)
+		config.set_value("inventory", "night_score", score)
+		config.set_value("inventory", "previous_night_score", target)
+	if not _write_config(config, working_path):
 		return false
-	cash += money
+	if night > 0:
+		scored_night = night
+		night_score = score
+		previous_night_score = target
+	stolen = next_stolen
 	items = next_items
 	claimed = next_claims
 	changed.emit()
 	return true
+
+
+func resale_price(item: String) -> int:
+	for job in Heists.JOBS.size():
+		if Heists.JOBS[job][1] == item:
+			return 45 + job * 12
+	return 12 if item == "Old silver coin" else 8
+
+
+func stolen_value() -> int:
+	var total := 0
+	for item in stolen:
+		total += resale_price(item) * stolen[item]
+	return total
+
+
+func score_for_night(night: int) -> int:
+	return night_score if scored_night == night else 0
+
+
+func target_for_night(night: int) -> int:
+	if scored_night == night:
+		return previous_night_score
+	return score_for_night(night - 1)
+
+
+func advance_day(day: int) -> void:
+	current_day = day
+	_save(cash, items, slots, claimed)
+
+
+func sell_stolen() -> int:
+	var payout := stolen_value()
+	if payout <= 0:
+		return 0
+	var next_items := items.duplicate()
+	var next_slots := slots.duplicate()
+	for item in stolen:
+		var remaining: int = next_items[item] - stolen[item]
+		if remaining > 0:
+			next_items[item] = remaining
+		else:
+			next_items.erase(item)
+			var slot := next_slots.find(item)
+			if slot >= 0:
+				next_slots[slot] = ""
+	var config := _inventory_config(cash + payout, next_items, next_slots, claimed)
+	config.set_value("inventory", "stolen", {})
+	if not _write_config(config, working_path):
+		return -1
+	cash += payout
+	items = next_items
+	slots = next_slots
+	stolen.clear()
+	changed.emit()
+	return payout
 
 
 func list_saves() -> Array[Dictionary]:
@@ -174,6 +284,11 @@ func _inventory_config(balance: int, contents: Dictionary, assigned: PackedStrin
 	config.set_value("inventory", "slots", assigned)
 	config.set_value("inventory", "starter_tools_initialized", true)
 	config.set_value("inventory", "claimed", collected)
+	config.set_value("inventory", "stolen", stolen)
+	config.set_value("inventory", "scored_night", scored_night)
+	config.set_value("inventory", "night_score", night_score)
+	config.set_value("inventory", "previous_night_score", previous_night_score)
+	config.set_value("inventory", "current_day", current_day)
 	return config
 
 

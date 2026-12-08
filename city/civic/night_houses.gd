@@ -8,11 +8,19 @@ const Gear := preload("res://city/player_gear.gd")
 const Sprites := preload("res://city/ui/tool_sprites.gd")
 const ENTRANCES := preload("res://city/civic/house_entries.json")
 const HouseLoot := preload("res://city/civic/house_loot.gd")
-const ItemSprites := preload("res://city/ui/item_sprites.gd")
 const Heists := preload("res://city/civic/landmark_heists.gd")
 const LandmarkGuard := preload("res://city/civic/landmark_guard.gd")
 const HeistRooms := preload("res://city/civic/heist_rooms.gd")
 const HeistTransition := preload("res://city/ui/heist_transition.gd")
+# Central doors for the housing districts, ordered west to east.
+const MARKET_DISTRICT_CENTERS := [
+	Vector2(-4802.34, 178.53), Vector2(-4243.39, 781.05), Vector2(-3325.33, 1525.0),
+	Vector2(-2708.65, 954.81), Vector2(-2611.33, 137.2), Vector2(-1972.22, -1315.66),
+	Vector2(-1642.98, -41.12), Vector2(-1205.61, -1103.86), Vector2(-710.81, 152.28),
+	Vector2(245.81, -147.01),
+]
+const MARKET_DOORS_PER_DISTRICT := 4
+const MARKET_DISTRICT_REACH := 750.0
 const CACHE_COUNT := 3
 const HOLD_TIME := 1.65
 const LANDMARK_HOLD_TIME := 2.8
@@ -49,6 +57,11 @@ var was_down := false
 var door_light: OmniLight3D
 var door_light_enabled := true
 var street_markers_active := false
+var market_night := 0
+var market_districts: Array[PackedInt32Array] = []
+var market_sites: Dictionary[int, bool] = {}
+var market_floor: ShaderMaterial
+var market_sweep: ShaderMaterial
 
 
 func _ready() -> void:
@@ -69,6 +82,12 @@ func _ready() -> void:
 	sweep.shader = glow.shader
 	sweep.set_shader_parameter("vertical", true)
 	raised_ring.material = sweep
+	market_floor = glow.duplicate()
+	market_sweep = sweep.duplicate()
+	for material in [market_floor, market_sweep]:
+		material.set_shader_parameter("halo_low", Color("#ff302c"))
+		material.set_shader_parameter("halo_high", Color("#ff8271"))
+	_build_market_districts()
 	var entrances: Array = ENTRANCES.data + [MOSQUE_ENTRANCE]
 	for job: Array in Heists.JOBS:
 		entrances.append(job[2])
@@ -99,6 +118,69 @@ func _ready() -> void:
 	transition.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
+func _build_market_districts() -> void:
+	var points := PackedVector2Array()
+	for entry: Array in ENTRANCES.data:
+		points.append(Vector2(entry[0], entry[2]))
+	var centers := MARKET_DISTRICT_CENTERS
+	for district in centers.size():
+		market_districts.append(PackedInt32Array())
+	for index in points.size():
+		var nearest := 0
+		for district in range(1, centers.size()):
+			if points[index].distance_squared_to(centers[district]) < points[index].distance_squared_to(centers[nearest]):
+				nearest = district
+		market_districts[nearest].append(index)
+	for district in market_districts.size():
+		var ranked: Array[Array] = []
+		for index in market_districts[district]:
+			var worst := 0.0
+			for neighbor in market_districts[district]:
+				worst = maxf(worst, points[index].distance_squared_to(points[neighbor]))
+			ranked.append([worst, index])
+		ranked.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+		var doors := PackedInt32Array()
+		for rank in mini(ranked.size(), MARKET_DOORS_PER_DISTRICT):
+			if rank > 1 and ranked[rank][0] > MARKET_DISTRICT_REACH * MARKET_DISTRICT_REACH:
+				break
+			doors.append(ranked[rank][1])
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 34709 + district * 2311
+		for i in range(doors.size() - 1, 0, -1):
+			var j := rng.randi_range(0, i)
+			var previous := doors[i]
+			doors[i] = doors[j]
+			doors[j] = previous
+		market_districts[district] = doors
+
+
+func _select_night_markets() -> void:
+	if market_night == atmosphere.day_number:
+		return
+	market_night = atmosphere.day_number
+	for index in market_sites:
+		markers[index].get_child(0).material_override = null
+		markers[index].get_child(1).material_override = null
+	market_sites.clear()
+	for district in market_districts:
+		if district.is_empty():
+			continue
+		var index := district[posmod(market_night - 1, district.size())]
+		market_sites[index] = true
+		markers[index].get_child(0).material_override = market_floor
+		markers[index].get_child(1).material_override = market_sweep
+
+
+func market_positions() -> PackedVector2Array:
+	var points := PackedVector2Array()
+	if atmosphere.is_night():
+		_select_night_markets()
+		for index in market_sites:
+			var at := markers[index].global_position
+			points.append(Vector2(at.x, at.z))
+	return points
+
+
 func set_door_light_enabled(value: bool) -> void:
 	door_light_enabled = value
 	if not value:
@@ -109,8 +191,11 @@ func lootable_positions(center: Vector2, radius: float, limit := -1) -> PackedVe
 	var points := PackedVector2Array()
 	if not atmosphere.is_night():
 		return points
+	_select_night_markets()
 	var nearby: Array[Array] = []
 	for index in markers.size():
+		if market_sites.has(index):
+			continue
 		var at := markers[index].global_position
 		var point := Vector2(at.x, at.z)
 		var distance := point.distance_squared_to(center)
@@ -136,7 +221,7 @@ func _physics_process(delta: float) -> void:
 			return
 		_update_street(down, delta, pressed)
 		if guard_warning:
-			prompt = "Guard watching · Ctrl  Sneak" if prompt.is_empty() else prompt + "   ·   Guard watching"
+			prompt = "Guard watching · C  Toggle Sneak" if prompt.is_empty() else prompt + "   ·   Guard watching"
 
 
 func blocks_market() -> bool:
@@ -191,6 +276,7 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 		return
 
 	street_markers_active = true
+	_select_night_markets()
 	var nearest := -1
 	var preferred := -1
 	var current_job := next_job()
@@ -201,7 +287,7 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 	for i in markers.size():
 		var marker := markers[i]
 		var squared := marker.global_position.distance_squared_to(player.global_position)
-		var eligible := squared < 120.0 * 120.0 and _eligible(i)
+		var eligible := squared < 120.0 * 120.0 and (market_sites.has(i) or _eligible(i))
 		if eligible and _is_heist(i) and not grounded_heists.has(i):
 			eligible = _ground_heist(i, marker)
 		var current_landmark := _is_heist(i) and _job_index(i) == current_job
@@ -219,12 +305,16 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 		nearest = preferred
 	door_light.visible = lit_marker != null
 	if lit_marker != null:
+		door_light.light_color = Color("#ff4938") if lit_marker.get_child(0).material_override == market_floor else Color("#ffbf4d")
 		door_light.global_position = lit_marker.global_position + Vector3.UP * .34 - lit_marker.global_basis.z * .65
 	if nearest != active or not down:
 		held_time = 0.0
 	active = nearest
 	prompt = ""
 	if active < 0:
+		return
+	if market_sites.has(active):
+		_trade_at_market(pressed)
 		return
 	if _is_heist(active):
 		var job := _job_index(active)
@@ -242,6 +332,20 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 		return
 	if _pick_lock(down, delta, HOLD_TIME, "house"):
 		_enter(active)
+
+
+func _trade_at_market(pressed: bool) -> void:
+	var payout := inventory.stolen_value()
+	if payout <= 0:
+		prompt = "Black market · No stolen goods"
+		return
+	prompt = "E  Sell stolen goods · %d KM" % payout
+	if pressed:
+		var sold := inventory.sell_stolen()
+		if sold > 0:
+			gear.message = "Sold stolen goods · +%d KM" % sold
+		elif sold < 0:
+			gear.message = "Could not save the sale. You still have your goods."
 
 
 func _pick_lock(down: bool, delta: float, duration: float, location: String) -> bool:
@@ -269,9 +373,9 @@ func _update_patrols(delta: float) -> void:
 		_refresh_patrols()
 	for index in guards:
 		var guard := guards[index]
-		guard.patrol(delta)
 		var sees: bool = not player.flying and player.tram_car < 0 and guard.sees_player()
-		guard.suspicion = minf(1.0,guard.suspicion+delta/.59) if sees else maxf(0.0,guard.suspicion-delta*2.6)
+		guard.suspicion = minf(1.0,guard.suspicion+delta/1.15) if sees else maxf(0.0,guard.suspicion-delta*2.6)
+		guard.advance(delta, sees)
 		guard_warning = guard_warning or guard.suspicion > .16
 		if guard.suspicion >= 1.0:
 			caught = true
@@ -361,7 +465,7 @@ func _ground_heist(index: int, marker: Node3D) -> bool:
 
 
 func _begin_heist(index: int) -> void:
-	if transitioning or caught or _job_index(index) != next_job():
+	if not atmosphere.is_night() or transitioning or caught or _job_index(index) != next_job():
 		return
 	transitioning = true
 	player.velocity = Vector3.ZERO
@@ -382,7 +486,7 @@ func _begin_heist(index: int) -> void:
 
 
 func _enter(index: int) -> void:
-	if _is_heist(index) and _job_index(index) != next_job():
+	if not atmosphere.is_night() or (_is_heist(index) and _job_index(index) != next_job()):
 		return
 	entered = index
 	active = -1
@@ -445,7 +549,7 @@ func _update_inside(pressed: bool) -> void:
 		if pressed:
 			_leave()
 		return
-	if not atmosphere.is_night() and not _is_heist(entered):
+	if not atmosphere.is_night():
 		prompt = "Morning has come · leave through the door"
 		return
 	var closest := -1
@@ -459,14 +563,12 @@ func _update_inside(pressed: bool) -> void:
 	if closest < 0:
 		return
 	var item := _item_name(entered, closest)
-	var money := 5 + posmod(entered * 7, 15) if closest == 1 and not _is_mosque(entered) else 0
-	var label := item if money == 0 else "%d KM" % money
-	prompt = ("E  Steal %s" if _is_mosque(entered) or _is_heist(entered) else "E  Take %s") % label
+	prompt = "E  Steal %s" % item
 	if not pressed:
 		return
-	if inventory.collect(_loot_id(entered, closest), item, money):
+	if inventory.collect(_loot_id(entered, closest), item, atmosphere.day_number):
 		props[closest].hide()
-		gear.message = "Took " + label
+		gear.message = "Took " + item
 		if _is_heist(entered):
 			var target := next_target()
 			gear.message = "Next target · " + str(target.name) if not target.is_empty() else "All ten landmark heists complete"
@@ -477,7 +579,7 @@ func _update_inside(pressed: bool) -> void:
 func _item_name(index: int, cache: int) -> String:
 	if _is_heist(index):
 		return Heists.JOBS[_job_index(index)][1]
-	return "Shoes" if _is_mosque(index) else ("" if cache == 1 else HouseLoot.entry(index, cache)[0])
+	return "Shoes" if _is_mosque(index) else ("Old silver coin" if cache == 1 else HouseLoot.entry(index, cache)[0])
 
 
 func _loot_id(house: int, place: int) -> String:
@@ -580,7 +682,7 @@ func _furnish(index: int) -> void:
 	_box(Vector3(0, .30, -2.78), Vector3(2.2, .6, .72), wood, true)
 	_box(Vector3(0, .67, -2.76), Vector3(2.17, .17, .65), Art.paint("Awning"))
 	props.append(HouseLoot.build(room, table + Vector3.UP * .065, HouseLoot.entry(index, 0)))
-	props.append(HouseLoot.build(room, chest + Vector3.UP * .455, [ItemSprites.WALLET_CASH, .25]))
+	props.append(HouseLoot.build(room, chest + Vector3.UP * .455, ["Old silver coin", .18]))
 	props.append(HouseLoot.build(room, Vector3(0, .755, -2.66), HouseLoot.entry(index, 2)))
 	loot_points.append(Vector3(table.x - side * .61, .04, table.z))
 	loot_points.append(Vector3(chest.x, .04, chest.z + .41))

@@ -47,10 +47,14 @@ func _process(delta: float) -> void:
 	var rise := cos(stride_phase * 2.0) * stride_strength
 	sneak_eye_drop = lerpf(sneak_eye_drop,.29 if sneaking else 0.0,blend)
 	eyes.position = rest_eye_position + Vector3(.015*sway,.024*rise-sneak_eye_drop,0)
-	eyes.fov = lerpf(eyes.fov, rest_fov + (4.0 if sprinting else 0.0), blend)
+	eyes.fov = lerpf(eyes.fov, rest_fov + (-5.0 if sneaking else (4.0 if sprinting else 0.0)), blend)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		if event.physical_keycode == KEY_C and not flying and tram_car < 0:
+			sneaking = not sneaking
+			get_viewport().set_input_as_handled()
+			return
 		if event.physical_keycode == KEY_F and not flying and tram_car < 0:
 			request_board = true
 			get_viewport().set_input_as_handled()
@@ -73,7 +77,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		eyes.rotation.x = clampf(eyes.rotation.x - event.relative.y * MOUSE_SENSITIVITY, -1.5, 1.5)
 
 func _physics_process(delta: float) -> void:
-	sneaking = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_physical_key_pressed(KEY_CTRL) and not flying and tram_car < 0
 	stride_speed = 0.0
 	sprinting = false
 	if not ground_available:
@@ -145,7 +148,8 @@ func _update_tram() -> bool:
 	if not is_instance_valid(tram):
 		return false
 	if tram_car >= 0:
-		if request_exit:
+		var last_stop: bool = not tram.service_open() and tram.docked_at[tram_car] >= 0
+		if request_exit or last_stop:
 			var exit: Dictionary = tram.safe_exit(tram_car,self)
 			if not exit.is_empty():
 				global_position = exit.position
@@ -161,7 +165,8 @@ func _update_tram() -> bool:
 		tram_heading = heading
 		tram_prompt = "Waiting for a safe place to hop off" if request_exit else tram.ride_status(tram_car)
 		return true
-	if flying:
+	if flying or not tram.service_open():
+		called_stop = -1
 		tram_prompt = ""
 		request_board = false
 		return false
@@ -184,6 +189,7 @@ func _update_tram() -> bool:
 		return false
 	called_stop = -1
 	tram_car = car
+	sneaking = false
 	tram_heading = tram.ride_heading(car)
 	rotation.y = tram_heading
 	global_position = tram.ride_position(car)
@@ -211,6 +217,7 @@ func _fly(delta: float) -> void:
 
 func _toggle_flight() -> void:
 	flying = not flying
+	sneaking = false
 	velocity = Vector3.ZERO
 	if flying:
 		takeoff_position = global_position

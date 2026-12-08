@@ -1,6 +1,7 @@
 extends Node
 
 signal fog_arrived
+signal day_started(day: int)
 
 const DAY_LENGTH := 180.0
 const NIGHT_LENGTH := 420.0
@@ -42,6 +43,7 @@ func _advance_clock(delta: float) -> void:
 		return
 	day_number += floori(elapsed / CYCLE_LENGTH)
 	elapsed = fposmod(elapsed, CYCLE_LENGTH)
+	day_started.emit(day_number)
 	if day_number % FOG_EVERY_DAYS == 0:
 		fog_arrived.emit()
 

@@ -10,6 +10,7 @@ const PAPER := MenuArt.PAPER
 var cell_size := 46.0
 var item := ""
 var count := 0
+var resale_value := 0
 var quick_index := -1
 var highlighted := false
 
@@ -21,6 +22,8 @@ func _ready() -> void:
 	focus_mode = Control.FOCUS_ALL if not item.is_empty() or quick_index >= 0 else Control.FOCUS_NONE
 	if not item.is_empty():
 		tooltip_text = "%s ×%d" % [item, count]
+		if resale_value > 0:
+			tooltip_text += "  ·  %d KM resale" % resale_value
 	elif quick_index >= 0:
 		tooltip_text = "Quickbar slot %d" % (quick_index + 1)
 	add_theme_stylebox_override("normal", _frame(MenuArt.PANEL, MenuArt.EDGE, 1))
@@ -41,6 +44,8 @@ func _draw() -> void:
 		draw_texture_rect(texture, Rect2((size - Vector2.ONE * side) * .5, Vector2.ONE * side), false)
 	if quick_index >= 0:
 		_number(str(quick_index + 1), Vector2(5, 14))
+	if resale_value > 0 and quick_index < 0:
+		_number("%d KM" % resale_value, Vector2(5, 14))
 	if count > 1:
 		var label := "99+" if count > 99 else str(count)
 		var width := FONT.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x

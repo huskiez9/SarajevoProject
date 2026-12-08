@@ -5,6 +5,12 @@ const SPEED := 1.45
 const FIRST_PAUSE := 1.2
 const TURN_PAUSE := .93
 const SIGHT := 8.8
+const SNEAK_SIGHT := 4.4
+const SIGHT_DOT := .63
+const BEAM_SLICES := 16
+const BEAM_BANDS := 4
+const CHASE_SPEED := 2.8
+const CHASE_LEASH := 3.5
 
 var player: CharacterBody3D
 var sprite := Sprite3D.new()
@@ -15,6 +21,12 @@ var pause := FIRST_PAUSE
 var suspicion := 0.0
 var clock := 0.0
 var facing := Vector3.FORWARD
+var return_trail := PackedVector3Array()
+var flashlight := SpotLight3D.new()
+var beam := ImmediateMesh.new()
+var beam_material := StandardMaterial3D.new()
+var beam_refresh := 0.0
+var beam_reach := 0.0
 
 
 func _ready() -> void:
@@ -27,6 +39,21 @@ func _ready() -> void:
 	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	add_child(sprite)
+	flashlight.spot_angle = rad_to_deg(acos(SIGHT_DOT))
+	flashlight.spot_attenuation = .85
+	flashlight.light_color = Color("#ffe1a9")
+	flashlight.light_energy = .9
+	flashlight.shadow_enabled = true
+	flashlight.position.y = 1.62
+	add_child(flashlight)
+	var footprint := MeshInstance3D.new()
+	footprint.mesh = beam
+	footprint.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beam_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	beam_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	beam_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	beam_material.vertex_color_use_as_albedo = true
+	add_child(footprint)
 
 
 func patrol(delta: float) -> void:
@@ -44,8 +71,13 @@ func patrol(delta: float) -> void:
 		else:
 			facing = Vector3(movement.x,0,movement.z).normalized()
 			global_position = global_position.move_toward(goal,SPEED*delta)
-			clock += delta
 			walking = true
+	_animate(delta, walking)
+
+
+func _animate(delta: float, walking: bool) -> void:
+	if walking:
+		clock += delta
 	var relative := player.global_position-global_position
 	relative.y = 0
 	var view := relative.normalized()
@@ -55,16 +87,114 @@ func patrol(delta: float) -> void:
 	sprite.flip_h = row == 0 and facing.cross(view).y < 0
 
 
+func advance(delta: float, sees: bool) -> void:
+	if sees:
+		# Give the player a short warning before leaving the patrol route.
+		var moved := false
+		if suspicion > .18:
+			moved = _pursue(delta)
+		_animate(delta, moved)
+	elif not return_trail.is_empty():
+		# Retrace verified ground so a retreat never cuts through walls or across drops.
+		var travel := SPEED * delta
+		while travel > 0.0 and not return_trail.is_empty():
+			var target := return_trail[-1]
+			var movement := target - global_position
+			var distance := movement.length()
+			if movement.length_squared() > .000001:
+				facing = Vector3(movement.x, 0, movement.z).normalized()
+			global_position = global_position.move_toward(target, travel)
+			travel -= distance
+			if travel >= 0.0:
+				return_trail.remove_at(return_trail.size() - 1)
+		_animate(delta, true)
+	else:
+		patrol(delta)
+	_update_flashlight(delta)
+
+
+func _pursue(delta: float) -> bool:
+	var offset := player.global_position - global_position
+	offset.y = 0.0
+	if offset.length() <= .85:
+		return false
+	facing = offset.normalized()
+	var next := global_position + facing * minf(offset.length() - .85, CHASE_SPEED * delta)
+	if not return_trail.is_empty() and next.distance_to(return_trail[0]) > CHASE_LEASH:
+		return false
+	var space := get_world_3d().direct_space_state
+	var excluded: Array[RID] = [player.get_rid()]
+	var ground := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		next + Vector3.UP * .55, next - Vector3.UP * .45, 3, excluded))
+	if ground.is_empty() or ground.normal.y < .68 or (ground.collider.collision_layer & 10) != 0:
+		return false
+	next.y = ground.position.y + .035
+	var obstacle := PhysicsRayQueryParameters3D.create(
+		global_position + Vector3.UP * .7, next + Vector3.UP * .7 + facing * .26, 1, excluded)
+	if not space.intersect_ray(obstacle).is_empty():
+		return false
+	return_trail.append(global_position)
+	global_position = next
+	return true
+
+
+func _sight_range() -> float:
+	return SNEAK_SIGHT if player.sneaking else SIGHT
+
+
+func _update_flashlight(delta: float) -> void:
+	flashlight.look_at(flashlight.global_position + facing + Vector3.DOWN * .27)
+	var reach := _sight_range()
+	flashlight.spot_range = reach
+	beam_refresh -= delta
+	if beam_refresh > 0.0 and beam_reach == reach:
+		return
+	beam_refresh = .085
+	beam_reach = reach
+	var space := get_world_3d().direct_space_state
+	var excluded: Array[RID] = [player.get_rid()]
+	var origin := flashlight.global_position
+	var aim_height := .97 if player.sneaking else 1.53
+	var half_angle := acos(SIGHT_DOT)
+	var samples := PackedVector3Array()
+	for slice in BEAM_SLICES + 1:
+		var heading := facing.rotated(Vector3.UP, lerpf(-half_angle, half_angle, float(slice) / BEAM_SLICES))
+		var end := global_position + heading * reach + Vector3.UP * aim_height
+		var obstacle := space.intersect_ray(PhysicsRayQueryParameters3D.create(origin, end, 1, excluded))
+		var length := reach
+		if not obstacle.is_empty():
+			length = maxf(.0, heading.dot(obstacle.position - origin) - .06)
+		for band in BEAM_BANDS + 1:
+			var at := global_position + heading * maxf(.05, length * float(band) / BEAM_BANDS)
+			var ground := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+				at + Vector3.UP * 1.7, at - Vector3.UP * 3.0, 1, excluded))
+			if not ground.is_empty():
+				at.y = ground.position.y
+			samples.append(to_local(at + Vector3.UP * .045))
+	beam.clear_surfaces()
+	beam.surface_begin(Mesh.PRIMITIVE_TRIANGLES, beam_material)
+	for slice in BEAM_SLICES:
+		for band in BEAM_BANDS:
+			var left := slice * (BEAM_BANDS + 1) + band
+			var right := left + BEAM_BANDS + 1
+			for vertex: int in [left, right, right + 1, left, right + 1, left + 1]:
+				var column := vertex / (BEAM_BANDS + 1)
+				var rim := column == 0 or column == BEAM_SLICES or vertex % (BEAM_BANDS + 1) == BEAM_BANDS
+				beam.surface_set_color(Color(.98, .70, .32, .42 if rim else .16))
+				beam.surface_add_vertex(samples[vertex])
+	beam.surface_end()
+
+
 func sees_player() -> bool:
 	var eyes := global_position+Vector3.UP*1.62
 	var target := player.global_position+Vector3.UP*(.97 if player.sneaking else 1.53)
 	var offset := target-eyes
 	var distance := offset.length()
-	var reach := 5.1 if player.sneaking else SIGHT
+	var reach := _sight_range()
 	if distance > reach or absf(offset.y) > 2.65:
 		return false
 	var plane := Vector3(offset.x,0,offset.z)
-	if distance > 1.12 and facing.dot(plane.normalized()) < .63:
+	if not plane.is_zero_approx() and facing.dot(plane.normalized()) < SIGHT_DOT:
 		return false
 	var ray := PhysicsRayQueryParameters3D.create(eyes,target,1,[player.get_rid()])
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()

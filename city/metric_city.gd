@@ -116,6 +116,8 @@ func _ready() -> void:
 	tree_collision.name = "NearbyTreeCollisions"
 	add_child(tree_collision)
 	player.tram = $TramLine3
+	player.tram.atmosphere = atmosphere
+	player.tram.rider = player
 	player.collision_mask |= player.tram.TRAM_LAYER
 	_add_civic_systems()
 	_add_hud()
@@ -156,6 +158,8 @@ func _add_civic_systems() -> void:
 func _add_hud() -> void:
 	var inventory := Inventory.new()
 	inventory.load_values()
+	atmosphere.day_number = inventory.current_day
+	atmosphere.day_started.connect(inventory.advance_day)
 	gear = Gear.new()
 	gear.name = "Tools"
 	gear.player = player
@@ -262,6 +266,8 @@ func _process(delta: float) -> void:
 		activity = gear.prompt()
 	if _near_ticket_stop():
 		activity = "T  Tram tickets" if activity.is_empty() else activity + "   ·   T  Tickets"
+	elif activity.is_empty() and atmosphere.is_night() and _at_tram_stop():
+		activity = "Trams closed until dawn"
 	context.set_action(activity)
 	context.set_aiming(gear.item == ToolSprites.GRAPPLE and not gear.indoor and not player.flying and player.tram_car < 0)
 	if not gear.message.is_empty():
@@ -583,8 +589,13 @@ func _restart_after_capture() -> void:
 	_update_districts(_tile_at(player.position))
 
 
+func _at_tram_stop() -> bool:
+	return player.ground_available and not player.flying and player.tram_car < 0 and houses.entered < 0 \
+		and player.tram.waiting_stop(player.global_position) >= 0
+
+
 func _near_ticket_stop() -> bool:
-	return player.ground_available and not player.flying and player.tram_car < 0 and houses.entered < 0 		and player.tram.waiting_stop(player.global_position) >= 0
+	return not atmosphere.is_night() and _at_tram_stop()
 
 
 func _checkpoint() -> Dictionary:
@@ -652,6 +663,8 @@ func _fast_travel_stop(site: Vector3) -> String:
 
 
 func _fast_travel(site: Vector3, pay: Callable) -> Dictionary:
+	if atmosphere.is_night():
+		return {"error": "Trams are closed until dawn."}
 	var tram := $TramLine3
 	var stop: int = tram.closest_stop_index(site)
 	if stop < 0 or not available.has(_tile_at(site)):

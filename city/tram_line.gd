@@ -23,6 +23,11 @@ var length := 0.0
 var route: Path3D
 var arrival_tram: PathFollow3D
 var departure_elapsed := 0.0
+var atmosphere: Node
+var rider: CharacterBody3D
+
+func service_open() -> bool:
+	return not is_instance_valid(atmosphere) or not atmosphere.is_night()
 
 func _ready() -> void:
 	var rails := RAILS.instantiate()
@@ -91,7 +96,11 @@ func _physics_process(delta: float) -> void:
 		if departure_elapsed >= 7.0:
 			arrival_tram.queue_free()
 			arrival_tram = null
+	var open := service_open()
 	for i in trains.size():
+		# Let the last passenger reach a stop, then suspend all movement until dawn.
+		if not open and (not is_instance_valid(rider) or rider.tram_car != i):
+			continue
 		if wait_time[i] > 0.0:
 			wait_time[i] = maxf(wait_time[i]-delta,0.0)
 			_pose_doors(i, clampf(wait_time[i]*2.0,0.0,1.0))
@@ -167,6 +176,8 @@ func _pose_doors(car: int, amount: float) -> void:
 		door.position.z = (.27+opening*.49)*(-1 if index%2 == 0 else 1)
 
 func boarding_car(at: Vector3) -> int:
+	if not service_open():
+		return -1
 	var nearest := -1
 	var best := BOARDING_RANGE_SQUARED
 	for car in trains.size():
@@ -190,7 +201,7 @@ func waiting_stop(at: Vector3) -> int:
 	return nearest
 
 func call_tram(stop: int, from: Vector3) -> bool:
-	if stop < 0 or stop >= stops.size() or length <= 0.0:
+	if not service_open() or stop < 0 or stop >= stops.size() or length <= 0.0:
 		return false
 	var progress: float = stops[stop].progress
 	var available_car := -1
