@@ -1,5 +1,6 @@
 extends Node3D
 
+const AnimalArt := preload("res://city/civic/animal_art.gd")
 const BIRD_FRAMES := preload("res://city/retro_textures/birds_painted.png")
 var random := RandomNumberGenerator.new()
 var next_flock := 0.0
@@ -55,6 +56,7 @@ func _start_flock() -> void:
 		bird.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		bird.shaded = false
 		bird.flip_h = direction < 0.0
+		AnimalArt.apply(bird, 2)
 		add_child(bird)
 		bird.global_position = place + lateral * random.randf_range(-7.0, 7.0)
 		bird.global_position += Vector3.UP * random.randf_range(-3.0, 3.5)

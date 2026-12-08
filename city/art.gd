@@ -19,6 +19,7 @@ const SURFACE_PHOTOS := {
 	"soil": ["Ground", "GardenGround", "EarthBank", "Bed"],
 	"brick": ["Brick", "LargeBrick"],
 }
+const FINISH_PROFILES := {"lime": 1, "stucco": 1, "ashlar": 2, "oak": 3, "setts": 4}
 const LARGE_STYLES := ["LargeLime", "LargeStone", "LargeOchre", "LargeBrick"]
 const STREET_FONT := preload("res://city/civic/street_font.tres")
 const TEXTURES := {
@@ -282,8 +283,10 @@ static func _build_material(name: String) -> ShaderMaterial:
 		if name not in SURFACE_PHOTOS[kind]:
 			continue
 		if not _photos.has(kind):
-			_photos[kind] = load("res://city/materials/%s.png" % kind) as Texture2D
+			var tile_name := "limewash_trowel" if kind == "lime" else kind
+			_photos[kind] = load("res://city/materials/%s.png" % tile_name) as Texture2D
 		mat.set_shader_parameter("photo_surface", _photos[kind])
+		mat.set_shader_parameter("finish_profile", FINISH_PROFILES.get(kind, 0))
 		var grain_only := name in ["Lead", "Metal", "StreetIron", "TramSteel"]
 		var scale: float = {"lime": 2.3, "ashlar": 2.35, "oak": 1.15, "stucco": 2.7,
 			"terracotta": 2.2, "setts": 1.55, "asphalt": 1.45, "concrete": 2.1,

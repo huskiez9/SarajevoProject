@@ -1,5 +1,6 @@
 extends Node3D
 
+const AnimalArt := preload("res://city/civic/animal_art.gd")
 const CATS := preload("res://city/civic/cats_painted.png")
 const PIGEONS := preload("res://city/civic/pigeons_painted.png")
 const SEBILJ := Vector2(143.43, -164.18)
@@ -95,6 +96,7 @@ func _spawn(point: Vector3, cat: bool, roof_allowed: bool, coat: int) -> Animal:
 	animal.sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	animal.sprite.position.y = .30 if cat else .22
 	animal.sprite.frame = coat * 4 if cat else 0
+	AnimalArt.apply(animal.sprite, 0 if cat else 1)
 	animal.add_child(animal.sprite)
 	animal.position = point
 	animal.home = point

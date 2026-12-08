@@ -32,6 +32,7 @@ uniform bool civic_glazing = false;
 uniform bool hall_masonry = false;
 uniform sampler2D photo_surface : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float photo_strength = 0.0;
+uniform int finish_profile = 0;
 uniform float photo_scale = 2.0;
 uniform float street_damp = 0.0;
 uniform bool shutter = false;
@@ -101,6 +102,35 @@ vec3 aligned_texture(sampler2D image, vec3 position, vec3 axes, float scale) {
 	return texture(image, position.zy / scale).rgb * weight.x
 		+ texture(image, position.xz / scale).rgb * weight.y
 		+ texture(image, position.xy / scale).rgb * weight.z;
+}
+
+vec3 wear_finish(vec3 base, vec2 p, float footprint, int finish) {
+	float close_detail = 1.0 - smoothstep(.020,.12,footprint);
+	float medium_detail = 1.0 - smoothstep(.085,.40,footprint);
+	float variation = coarse_noise(p*.48+vec2(13.4,5.28));
+	if (finish == 1) {
+		// Overlapping limewash passes rather than distinct blocks or repeated stains.
+		float drag = coarse_noise(p * vec2(1.7,6.1) + vec2(19.6,26.9));
+		float dust = coarse_noise(p * 18.0 + vec2(9.1,11.5));
+		vec3 glaze = mix(vec3(.87,.96,1.03),vec3(1.07,1.04,.98),variation);
+		return base * glaze * (.97 + (drag-.5)*.21*medium_detail + (dust-.5)*.10*close_detail);
+	}
+	if (finish == 2) {
+		// Pale highlights and cool iron-mineral patches on exposed stone.
+		float chips = coarse_noise(p * 6.4 + vec2(3.2,21.0));
+		float weather = smoothstep(.28,.70,variation);
+		vec3 mineral = mix(vec3(.91,.97,1.07),vec3(1.07,1.06,1.00),weather);
+		return base * mineral * (.94 + (chips-.5)*.21*medium_detail);
+	}
+	if (finish == 3) {
+		// Along-fibre wear on dark shop timber, without painting over board seams.
+		float fibres = coarse_noise(p * vec2(19.0,2.1) + vec2(17.0,6.8));
+		return base * (.89 + variation*.23 + (fibres-.5)*.19*close_detail);
+	}
+	// Minute quartz flecks and broad footfall wear keep setts readable at street height.
+	float aggregate = coarse_noise(p * 21.0 + vec2(22.8,8.1));
+	float surface = .92 + variation*.20 + (aggregate-.5)*.18*close_detail;
+	return base * surface;
 }
 
 float paint_strokes(vec2 p, float scale, float footprint) {
@@ -316,6 +346,13 @@ void fragment() {
 	float photo_grain = 1.0;
 	if (photo_strength > 0.0) {
 		vec3 photo = aligned_texture(photo_surface, world_position, axes, photo_scale);
+		vec2 finish_coord = axes.y > .65 ? plan : wall_coord;
+		if (finish_profile == 1 || finish_profile == 3) {
+			// Vary the phase of the fine albedo without moving modeled joints or windows.
+			float drift = smoothstep(.20,.80,coarse_noise(finish_coord*.38+vec2(8.6,4.1)));
+			vec3 alternate = aligned_texture(photo_surface, world_position + photo_scale*vec3(.43,.31,.57), axes, photo_scale);
+			photo = mix(photo,alternate,drift*.68);
+		}
 		float value = dot(photo, vec3(.2126, .7152, .0722));
 		float original_value = max(.055, dot(base, vec3(.2126, .7152, .0722)));
 		photo_grain = mix(1.0, clamp(value / max(.24, original_value), .55, 1.55), photo_strength);
@@ -336,6 +373,11 @@ void fragment() {
 			base = mix(base,cut_setts,old_town * .84);
 			base = mix(base,limestone,plaza*.85);
 		}
+	}
+	if (finish_profile != 0) {
+		vec2 finish_coord = axes.y > .65 ? plan : wall_coord;
+		float finish_span = max(length(dFdx(finish_coord)), length(dFdy(finish_coord)));
+		base = wear_finish(base,finish_coord,finish_span,finish_profile);
 	}
 	float stain = coarse_noise(world_position.xz*.12 + world_position.y * .14);
 	if (period_facade) {
@@ -484,8 +526,9 @@ void fragment() {
 			vec2 edge = min(cell, 1.0 - cell);
 			float joints = (1.0 - smoothstep(.012, .043, min(edge.y, edge.x * 1.8))) * mid_detail;
 			float block_tone = coarse_noise(floor(block) + vec2(19.0, 6.0));
-			base *= .96 + block_tone*.08 - joints*.19;
-			relief -= joints*.006;
+			// Vijećnica’s painted courses read as plaster, distinct from cut ashlar.
+			base *= .98 + block_tone*.045 - joints*.075;
+			relief -= joints*.0017;
 		}
 		NORMAL = relief_normal(NORMAL, VERTEX, relief);
 	}

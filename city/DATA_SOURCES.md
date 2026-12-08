@@ -91,3 +91,10 @@ The Republic flag and Tvrtko shield follow the project's existing emblem composi
 ## Sarajevo 1984 heritage markers
 
 The Koševo opening, Zetra ice events, and city memorial signs are original interpretive props for the game. Koševo hosted the opening on 8 February. Zetra hosted ice hockey, figure skating, and the closing ceremony. Venue and ceremony details follow the [Olympic Committee of Bosnia and Herzegovina](https://okbih.ba/en/news/42nd-anniversary-of-the-opening-of-the-1984-sarajevo-wog/2754), the [IOC account of the Zetra Olympic Complex](https://www.olympics.com/ioc/news/zetra-olympic-complex), and the [1984 organizing committee’s final report](https://digital.la84.org/digital/collection/p17103coll8/id/11863/). The Zetra approach uses the [local venue directory](https://www.navigator.ba/p/olimpijska-dvorana-zetra) and the center-city marker uses the memorial location in the existing OpenStreetMap export.
+
+
+## Painterly material and animal finish
+
+The original trowelled limewash tile was generated for this project as a flat albedo swatch. Facades combine it with the existing plaster colors so the wall materials retain their local paint and window patterns. The stone, timber and paving passes use procedural mineral, fibre and aggregate variation. Svrzo’s House guided the relationship between pale plaster and dark timber, and Vijećnica’s restoration notes distinguish its colored plaster courses from ashlar. [Cultural Heritage of the Islamic World, Svrzo’s House](https://www.islamicarchitecturalheritage.com/listings/svrzos-house) · [Vijećnica restoration](https://vijecnica.ba/en/reconstruction/renovation-details)
+
+The animal finish uses the existing game-authored animation atlases. A game shader adds locally masked tuxedo and silver saddle coat markings, refines the tabby coats, and picks out the rock pigeon's dark wing bars and iridescent plumage. [UC Davis Veterinary Genetics Laboratory, agouti coats](https://vgl.vetmed.ucdavis.edu/test/agouti-cat) · [Cornell Lab, Rock Pigeon identification](https://www.allaboutbirds.org/guide/Rock_Pigeon/id)
