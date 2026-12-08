@@ -3,6 +3,7 @@ render_mode cull_disabled, diffuse_burley;
 
 uniform sampler2D sprite : source_color, filter_linear_mipmap;
 uniform float sway = 0.15;
+uniform vec2 painted_grid = vec2(82.0,110.0);
 uniform float petal_bounce = 0.0;
 uniform float bend_base = 0.0;
 uniform float fade_start = 110.0;
@@ -28,7 +29,12 @@ void vertex() {
 }
 
 void fragment() {
-	vec4 leaf = texture(sprite, UV);
+	vec2 texel = UV*painted_grid;
+	float footprint = max(length(dFdx(texel)),length(dFdy(texel)));
+	vec2 card_uv = (floor(texel)+.5)/painted_grid;
+	vec4 precise = texture(sprite,UV);
+	vec4 stepped = textureGrad(sprite,card_uv,dFdx(UV),dFdy(UV));
+	vec4 leaf = mix(stepped,precise,smoothstep(.66,1.42,footprint));
 	vec3 painted = leaf.rgb * COLOR.rgb;
 	float value = dot(painted,vec3(.2126,.7152,.0722));
 	ALBEDO = mix(painted, value*vec3(.86,1.05,.90), .32);

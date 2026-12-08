@@ -20,7 +20,7 @@ const TITLE_FOCUS := Vector3(-173, 79, -102)
 const TITLE_ORBIT_RADIUS := 780.0
 const TITLE_ORBIT_SPEED := TAU / 105.0
 
-enum Screen { PLAY, TITLE, PAUSE, SETTINGS, MAP, INVENTORY, SHOP, TICKETS, SAVES }
+enum Screen { PLAY, TITLE, PAUSE, SETTINGS, MAP, INVENTORY, SHOP, TICKETS, SAVES, CAUGHT }
 
 var player: CharacterBody3D
 var atmosphere: Node
@@ -46,6 +46,8 @@ var menu_sebilj: MenuSebilj
 var panel_layout: MarginContainer
 var card: PanelContainer
 var content: VBoxContainer
+var restart_after_capture: Callable
+var captured_at := ""
 var travel_sites: Array
 var near_ticket_stop: Callable
 var make_checkpoint: Callable
@@ -69,6 +71,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	inventory.changed.connect(_update_hotbar)
+	houses.caught_by_guard.connect(_caught, CONNECT_DEFERRED)
 	attribution = hud.get_node("Attribution")
 	var title_environment := atmosphere.environment.duplicate() as Environment
 	title_environment.fog_density = .00044
@@ -105,7 +108,7 @@ func _pose_title_camera() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
-	if traveling or wipe.visible:
+	if traveling or wipe.visible or houses.transitioning:
 		get_viewport().set_input_as_handled()
 		return
 	var key: Key = event.keycode if event.keycode != 0 else event.physical_keycode
@@ -190,6 +193,22 @@ func _draw_menu_wipe() -> void:
 		MenuArt.ICE_BLUE,maxf(3.0,h*.007),true)
 
 
+func _caught(location: String) -> void:
+	captured_at = location
+	_show_screen(Screen.CAUGHT)
+
+
+func _retry_capture() -> void:
+	if wipe.visible:
+		return
+	_wipe_to(_restart_after_capture, true)
+
+
+func _restart_after_capture() -> void:
+	restart_after_capture.call()
+	_show_screen(Screen.PLAY)
+
+
 func _show_screen(next: Screen) -> void:
 	var entering_city := title_camera.current and next == Screen.PLAY
 	screen = next
@@ -203,8 +222,8 @@ func _show_screen(next: Screen) -> void:
 	var in_settings := screen == Screen.SETTINGS
 	var showing_items := screen in [Screen.INVENTORY, Screen.SHOP]
 	var tickets := screen == Screen.TICKETS
-	var showing_menu := screen in [Screen.TITLE, Screen.PAUSE, Screen.SETTINGS, Screen.SAVES] or showing_items
-	get_tree().paused = expanded or tickets or showing_items or screen in [Screen.PAUSE, Screen.SAVES] or (in_settings and not title_view)
+	var showing_menu := screen in [Screen.TITLE, Screen.PAUSE, Screen.SETTINGS, Screen.SAVES, Screen.CAUGHT] or showing_items
+	get_tree().paused = expanded or tickets or showing_items or screen in [Screen.PAUSE, Screen.SAVES, Screen.CAUGHT] or (in_settings and not title_view)
 	player.set_physics_process(not title_view)
 	player.set_process_unhandled_input(not title_view)
 	if title_view:
@@ -443,6 +462,12 @@ func _build_screen() -> void:
 		_button("Load save", _open_saves)
 		_button("Settings", func() -> void: _open_settings(Screen.TITLE))
 		_button("Quit game", func() -> void: get_tree().quit())
+	elif screen == Screen.CAUGHT:
+		_heading("Game over", 52)
+		var caught_label := Label.new()
+		caught_label.text = "Caught near " + captured_at
+		content.add_child(caught_label)
+		_button("Retry from the street", _retry_capture).grab_focus()
 	elif screen == Screen.PAUSE:
 		_heading("Paused", 55)
 		_button("Resume", func() -> void: _navigate(Screen.PLAY)).grab_focus()
@@ -451,7 +476,7 @@ func _build_screen() -> void:
 		if start_in_menu:
 			_button("Main menu", _return_to_title)
 		var keys := Label.new()
-		keys.text = "WASD Walk   Shift Run   Space Jump / Swim\n/ Flight   Q / E Down / Up\nI Inventory   M Map\n1–3 Tools   Click Use"
+		keys.text = "WASD Walk   Shift Run   Ctrl Sneak   Space Jump / Swim\n/ Flight   Q / E Down / Up\nI Inventory   M Map\n1–3 Tools   Click Use"
 		keys.add_theme_font_size_override("font_size", 11)
 		content.add_child(keys)
 	elif screen == Screen.SAVES:

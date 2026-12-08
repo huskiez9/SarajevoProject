@@ -208,6 +208,7 @@ func _add_hud() -> void:
 	menu.near_ticket_stop = _near_ticket_stop
 	menu.make_checkpoint = _checkpoint
 	menu.restore_checkpoint = _restore_checkpoint
+	menu.restart_after_capture = _restart_after_capture
 	menu.travel_stop = _fast_travel_stop
 	menu.hotbar = hotbar
 	menu.title_camera = camera
@@ -575,6 +576,12 @@ func _add_trees(district: MeshInstance3D, trees: Array) -> void:
 		species[form].append(tree)
 	for form in species.size():
 		Plants.trees(district, species[form], form)
+
+func _restart_after_capture() -> void:
+	houses.retry_after_capture()
+	_land_player(player.spawn)
+	_update_districts(_tile_at(player.position))
+
 
 func _near_ticket_stop() -> bool:
 	return player.ground_available and not player.flying and player.tram_car < 0 and houses.entered < 0 		and player.tram.waiting_stop(player.global_position) >= 0

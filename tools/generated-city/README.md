@@ -34,3 +34,10 @@ python3 tools/generated-city/build.py /path/to/gis-work /path/to/staging-city --
 ```
 
 Copy the staged `architecture/` into `city/`. Each detail mesh streams with its district. The generator follows the host roof pitch and footprint, checks setbacks against adjacent buildings, and skips landmarks with hand-modeled exteriors. Architectural trim is visual geometry and follows the existing building collision envelopes.
+
+
+For a focused architecture pass, repeat `--architecture-tile=X,Z` after
+`--architecture-only`. For example, add `--architecture-tile=0,-1` for the
+Old Town tile. Each selected tile keeps its mapped footprint and host roof profile.
+Ridge caps, rafter ends, and gutters vary across pitched residential roofs.
+Period masonry uses layered stone sills and stringcourses.

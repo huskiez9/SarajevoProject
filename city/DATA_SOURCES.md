@@ -98,3 +98,10 @@ The Koševo opening, Zetra ice events, and city memorial signs are original inte
 The original trowelled limewash tile was generated for this project as a flat albedo swatch. Facades combine it with the existing plaster colors so the wall materials retain their local paint and window patterns. The stone, timber and paving passes use procedural mineral, fibre and aggregate variation. Svrzo’s House guided the relationship between pale plaster and dark timber, and Vijećnica’s restoration notes distinguish its colored plaster courses from ashlar. [Cultural Heritage of the Islamic World, Svrzo’s House](https://www.islamicarchitecturalheritage.com/listings/svrzos-house) · [Vijećnica restoration](https://vijecnica.ba/en/reconstruction/renovation-details)
 
 The animal finish uses the existing game-authored animation atlases. A game shader adds locally masked tuxedo and silver saddle coat markings, refines the tabby coats, and picks out the rock pigeon's dark wing bars and iridescent plumage. [UC Davis Veterinary Genetics Laboratory, agouti coats](https://vgl.vetmed.ucdavis.edu/test/agouti-cat) · [Cornell Lab, Rock Pigeon identification](https://www.allaboutbirds.org/guide/Rock_Pigeon/id)
+
+
+## Landmark interiors and 2.5D sprites
+
+Landmark entrances use the mapped exteriors. All ten interiors, artifact designs, and their placement are fictional game content. The rooms use original fixtures and the city’s stone, plaster, and timber materials to echo each building’s exterior. The guard sprite and patrol routes were created for the game.
+
+The existing animal atlases and wind-animated plant cards render as pixel-stepped 2D textures in the lit 3D city. Texture filtering takes over at distance to reduce shimmer. The presentation draws on Square Enix and Acquire’s discussion of combining lit sprites and 3D environments. [Octopath Traveler II developer interview](https://www.unrealengine.com/developer-interviews/octopath-traveler-ii-builds-a-bigger-bolder-world-in-its-stunning-hd-2d-style)

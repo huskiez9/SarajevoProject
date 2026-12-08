@@ -1,5 +1,7 @@
 extends Node3D
 
+signal caught_by_guard(location: String)
+
 const Art := preload("res://city/art.gd")
 const Inventory := preload("res://city/ui/inventory.gd")
 const Gear := preload("res://city/player_gear.gd")
@@ -7,13 +9,28 @@ const Sprites := preload("res://city/ui/tool_sprites.gd")
 const ENTRANCES := preload("res://city/civic/house_entries.json")
 const HouseLoot := preload("res://city/civic/house_loot.gd")
 const ItemSprites := preload("res://city/ui/item_sprites.gd")
+const Heists := preload("res://city/civic/landmark_heists.gd")
+const LandmarkGuard := preload("res://city/civic/landmark_guard.gd")
+const HeistRooms := preload("res://city/civic/heist_rooms.gd")
+const HeistTransition := preload("res://city/ui/heist_transition.gd")
 const CACHE_COUNT := 3
-const HOLD_TIME := 1.1
+const HOLD_TIME := 1.65
+const LANDMARK_HOLD_TIME := 2.8
+const PATROL_RADIUS := 32.0
 const REACH := 2.35
 const MOSQUE := "Baščaršijska džamija"
 const MOSQUE_ENTRANCE := [149.0, 49.52, -116.6, PI]
 
 var player: CharacterBody3D
+var transitioning := false
+var transition: HeistTransition
+var grounded_heists: Dictionary = {}
+var guards: Dictionary[int, LandmarkGuard] = {}
+var failed_routes: Dictionary = {}
+var patrol_refresh := 0.0
+var caught := false
+var guard_warning := false
+var previous_camera_environment: Environment
 var inventory: Inventory
 var gear: Gear
 var atmosphere: Node
@@ -52,7 +69,10 @@ func _ready() -> void:
 	sweep.shader = glow.shader
 	sweep.set_shader_parameter("vertical", true)
 	raised_ring.material = sweep
-	for row: Array in ENTRANCES.data + [MOSQUE_ENTRANCE]:
+	var entrances: Array = ENTRANCES.data + [MOSQUE_ENTRANCE]
+	for job: Array in Heists.JOBS:
+		entrances.append(job[2])
+	for row: Array in entrances:
 		var marker := Node3D.new()
 		marker.position = Vector3(row[0], row[1] + .11, row[2])
 		marker.rotation.y = row[3]
@@ -71,6 +91,12 @@ func _ready() -> void:
 	door_light.shadow_enabled = false
 	door_light.hide()
 	add_child(door_light)
+	var layer := CanvasLayer.new()
+	layer.layer = 9
+	add_child(layer)
+	transition = HeistTransition.new()
+	layer.add_child(transition)
+	transition.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 func set_door_light_enabled(value: bool) -> void:
@@ -88,7 +114,7 @@ func lootable_positions(center: Vector2, radius: float, limit := -1) -> PackedVe
 		var at := markers[index].global_position
 		var point := Vector2(at.x, at.z)
 		var distance := point.distance_squared_to(center)
-		if distance <= radius * radius and _eligible(index):
+		if distance <= radius * radius and _eligible(index) and (not _is_heist(index) or _job_index(index) == next_job()):
 			nearby.append([distance, point])
 	nearby.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	for index in (nearby.size() if limit < 0 else mini(limit, nearby.size())):
@@ -97,7 +123,7 @@ func lootable_positions(center: Vector2, radius: float, limit := -1) -> PackedVe
 
 
 func _physics_process(delta: float) -> void:
-	if not enabled:
+	if not enabled or transitioning or caught:
 		return
 	var down := Input.is_physical_key_pressed(KEY_E)
 	var pressed := down and not was_down
@@ -105,18 +131,46 @@ func _physics_process(delta: float) -> void:
 	if entered >= 0:
 		_update_inside(pressed)
 	else:
+		_update_patrols(delta)
+		if caught:
+			return
 		_update_street(down, delta, pressed)
+		if guard_warning:
+			prompt = "Guard watching · Ctrl  Sneak" if prompt.is_empty() else prompt + "   ·   Guard watching"
 
 
 func blocks_market() -> bool:
-	return entered >= 0 or active >= 0
+	return entered >= 0 or active >= 0 or guard_warning
 
 
 func _is_mosque(index: int) -> bool:
 	return index == ENTRANCES.data.size()
 
 
+func _job_index(marker: int) -> int:
+	return marker - ENTRANCES.data.size() - 1
+
+
+func _is_heist(index: int) -> bool:
+	return _job_index(index) >= 0
+
+
+func next_job() -> int:
+	return Heists.next_job(inventory.claimed)
+
+
+func next_target() -> Dictionary:
+	var index := next_job()
+	if index >= Heists.JOBS.size():
+		return {}
+	var marker := markers[ENTRANCES.data.size()+1+index]
+	return {"index":index, "name":Heists.JOBS[index][0],
+		"point":Vector2(marker.position.x,marker.position.z)}
+
+
 func _eligible(index: int) -> bool:
+	if _is_heist(index):
+		return atmosphere.is_night() and _job_index(index) >= next_job()
 	if _is_mosque(index):
 		return atmosphere.is_night()
 	if not atmosphere.is_night() or posmod(index * 13 + int(atmosphere.day_number) * 7, 11) >= 4:
@@ -138,6 +192,8 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 
 	street_markers_active = true
 	var nearest := -1
+	var preferred := -1
+	var current_job := next_job()
 	var distance := REACH * REACH
 	var lit_marker: Node3D
 	var light_distance := 15.0 * 15.0
@@ -146,13 +202,21 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 		var marker := markers[i]
 		var squared := marker.global_position.distance_squared_to(player.global_position)
 		var eligible := squared < 120.0 * 120.0 and _eligible(i)
-		marker.visible = eligible
-		if door_light_enabled and eligible and squared < light_distance:
+		if eligible and _is_heist(i) and not grounded_heists.has(i):
+			eligible = _ground_heist(i, marker)
+		var current_landmark := _is_heist(i) and _job_index(i) == current_job
+		marker.visible = eligible and (not _is_heist(i) or current_landmark)
+		if door_light_enabled and marker.visible and squared < light_distance:
 			lit_marker = marker
 			light_distance = squared
-		if walking and eligible and squared < distance and _near_entrance(marker):
-			nearest = i
-			distance = squared
+		if walking and eligible and squared < REACH * REACH and (current_landmark or squared < distance) and _near_entrance(marker):
+			if current_landmark:
+				preferred = i
+			if squared < distance:
+				nearest = i
+				distance = squared
+	if preferred >= 0:
+		nearest = preferred
 	door_light.visible = lit_marker != null
 	if lit_marker != null:
 		door_light.global_position = lit_marker.global_position + Vector3.UP * .34 - lit_marker.global_basis.z * .65
@@ -162,21 +226,105 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 	prompt = ""
 	if active < 0:
 		return
+	if _is_heist(active):
+		var job := _job_index(active)
+		var target := next_target()
+		if job > next_job():
+			prompt = "Locked · finish " + str(target.get("name","the previous landmark"))
+		else:
+			if _pick_lock(down, delta, LANDMARK_HOLD_TIME, str(Heists.JOBS[job][0])):
+				_begin_heist(active)
+		return
 	if _is_mosque(active):
 		prompt = "E  Enter " + MOSQUE
 		if pressed:
 			_enter(active)
 		return
+	if _pick_lock(down, delta, HOLD_TIME, "house"):
+		_enter(active)
+
+
+func _pick_lock(down: bool, delta: float, duration: float, location: String) -> bool:
 	if gear.item != Sprites.LOCKPICK:
 		held_time = 0.0
-		prompt = "Equip your lockpick to enter"
+		prompt = "Equip lockpick · " + location
+		return false
+	prompt = "Hold E  Pick lock · " + location
+	if not down:
+		return false
+	held_time += delta
+	prompt = "Picking lock  %d%%" % mini(99, roundi(held_time / duration * 100.0))
+	return held_time >= duration
+
+
+func _update_patrols(delta: float) -> void:
+	guard_warning = false
+	if not atmosphere.is_night():
+		if not guards.is_empty():
+			_clear_guards()
 		return
-	prompt = "Hold E  Pick the lock"
-	if down:
-		held_time += delta
-		prompt = "Picking lock  %d%%" % mini(99, roundi(held_time / HOLD_TIME * 100.0))
-		if held_time >= HOLD_TIME:
-			_enter(active)
+	patrol_refresh -= delta
+	if patrol_refresh <= 0:
+		patrol_refresh = .55
+		_refresh_patrols()
+	for index in guards:
+		var guard := guards[index]
+		guard.patrol(delta)
+		var sees: bool = not player.flying and player.tram_car < 0 and guard.sees_player()
+		guard.suspicion = minf(1.0,guard.suspicion+delta/.59) if sees else maxf(0.0,guard.suspicion-delta*2.6)
+		guard_warning = guard_warning or guard.suspicion > .16
+		if guard.suspicion >= 1.0:
+			caught = true
+			held_time = 0.0
+			player.velocity = Vector3.ZERO
+			caught_by_guard.emit(Heists.JOBS[_job_index(index)][0])
+			return
+
+
+func _refresh_patrols() -> void:
+	var street := Vector2(player.global_position.x,player.global_position.z)
+	for job in Heists.JOBS.size():
+		var index := ENTRANCES.data.size()+1+job
+		var marker := markers[index]
+		var point := Vector2(marker.global_position.x,marker.global_position.z)
+		if point.distance_squared_to(street) > PATROL_RADIUS*PATROL_RADIUS:
+			if guards.has(index):
+				guards[index].queue_free()
+				guards.erase(index)
+			failed_routes.erase(index)
+			continue
+		if guards.has(index) or failed_routes.has(index):
+			continue
+		if not grounded_heists.has(index) and not _ground_heist(index,marker):
+			continue
+		var route := LandmarkGuard.make_path(marker,player)
+		if route.is_empty():
+			failed_routes[index] = true
+			continue
+		var guard := LandmarkGuard.new()
+		guard.player = player
+		guard.path = route
+		guard.facing = route[0].direction_to(route[1])
+		add_child(guard)
+		guard.global_position = route[0]
+		guards[index] = guard
+
+
+func _clear_guards() -> void:
+	for guard in guards.values():
+		guard.queue_free()
+	guards.clear()
+	failed_routes.clear()
+	patrol_refresh = 0.0
+
+
+func retry_after_capture() -> void:
+	caught = false
+	guard_warning = false
+	active = -1
+	held_time = 0.0
+	was_down = false
+	_clear_guards()
 
 
 func _hide_markers() -> void:
@@ -193,19 +341,75 @@ func _near_entrance(marker: Node3D) -> bool:
 	return player.get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
 
+func _ground_heist(index: int, marker: Node3D) -> bool:
+	var site: Vector3 = marker.global_position
+	var space := get_world_3d().direct_space_state
+	for offset: Vector3 in [Vector3.ZERO,marker.global_basis.z*1.2,-marker.global_basis.z*1.2,
+			marker.global_basis.x*1.5,-marker.global_basis.x*1.5]:
+		var at := site+offset
+		var ray := PhysicsRayQueryParameters3D.create(at+Vector3.UP*2.8,at-Vector3.UP*3.4,3,[player.get_rid()])
+		var hit := space.intersect_ray(ray)
+		if hit.is_empty() or hit.normal.y < .68 or (hit.collider.collision_layer & 10) != 0:
+			continue
+		var foot: Vector3 = hit.position+Vector3.UP*.13
+		if not player._can_fit_at(foot):
+			continue
+		marker.global_position = foot
+		grounded_heists[index] = true
+		return true
+	return false
+
+
+func _begin_heist(index: int) -> void:
+	if transitioning or caught or _job_index(index) != next_job():
+		return
+	transitioning = true
+	player.velocity = Vector3.ZERO
+	player.set_physics_process(false)
+	player.set_process_unhandled_input(false)
+	transition.begin(Heists.JOBS[_job_index(index)][0])
+	await get_tree().create_timer(.34).timeout
+	_enter(index)
+	await get_tree().create_timer(.62).timeout
+	var fade := transition.create_tween()
+	fade.tween_property(transition,"modulate:a",0.0,.18)
+	await fade.finished
+	transition.hide()
+	was_down = Input.is_physical_key_pressed(KEY_E)
+	player.set_physics_process(true)
+	player.set_process_unhandled_input(true)
+	transitioning = false
+
+
 func _enter(index: int) -> void:
+	if _is_heist(index) and _job_index(index) != next_job():
+		return
 	entered = index
 	active = -1
 	held_time = 0.0
 	prompt = ""
 	exit_position = markers[index].global_position + markers[index].global_basis.z * .92 + Vector3.UP * .14
+	if _is_heist(index) and not player._can_fit_at(exit_position):
+		exit_position = markers[index].global_position + Vector3.UP*.06
 	exit_yaw = player.rotation.y
 	_hide_markers()
 	gear.set_indoor(true)
 	room = Node3D.new()
 	room.position = Vector3(exit_position.x, 900.0, exit_position.z)
 	add_child(room)
-	if _is_mosque(index):
+	if _is_heist(index):
+		var eyes := player.get_node("Eyes") as Camera3D
+		previous_camera_environment = eyes.environment
+		var interior := atmosphere.environment.duplicate() as Environment
+		interior.fog_enabled = false
+		interior.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		interior.ambient_light_color = Color("#d9dce1")
+		interior.ambient_light_energy = .56
+		eyes.environment = interior
+		var details := HeistRooms.build(room, Heists.JOBS[_job_index(index)])
+		props.append(details.prop)
+		loot_points.append(details.reach)
+	elif _is_mosque(index):
 		_furnish_mosque()
 	else:
 		_furnish(index)
@@ -217,6 +421,9 @@ func _enter(index: int) -> void:
 
 
 func _leave() -> void:
+	if _is_heist(entered):
+		player.get_node("Eyes").environment = previous_camera_environment
+		previous_camera_environment = null
 	player.position = exit_position
 	player.velocity = Vector3.ZERO
 	player.rotation.y = exit_yaw
@@ -234,11 +441,11 @@ func _update_inside(pressed: bool) -> void:
 	var local := player.position - room.position
 	prompt = ""
 	if local.distance_squared_to(Vector3(0, .10, 2.77)) < 1.55 * 1.55:
-		prompt = "E  Leave mosque" if _is_mosque(entered) else "E  Leave house"
+		prompt = "E  Leave landmark" if _is_heist(entered) else ("E  Leave mosque" if _is_mosque(entered) else "E  Leave house")
 		if pressed:
 			_leave()
 		return
-	if not atmosphere.is_night():
+	if not atmosphere.is_night() and not _is_heist(entered):
 		prompt = "Morning has come · leave through the door"
 		return
 	var closest := -1
@@ -254,21 +461,28 @@ func _update_inside(pressed: bool) -> void:
 	var item := _item_name(entered, closest)
 	var money := 5 + posmod(entered * 7, 15) if closest == 1 and not _is_mosque(entered) else 0
 	var label := item if money == 0 else "%d KM" % money
-	prompt = ("E  Steal %s" if _is_mosque(entered) else "E  Take %s") % label
+	prompt = ("E  Steal %s" if _is_mosque(entered) or _is_heist(entered) else "E  Take %s") % label
 	if not pressed:
 		return
 	if inventory.collect(_loot_id(entered, closest), item, money):
 		props[closest].hide()
 		gear.message = "Took " + label
+		if _is_heist(entered):
+			var target := next_target()
+			gear.message = "Next target · " + str(target.name) if not target.is_empty() else "All ten landmark heists complete"
 	else:
 		gear.message = "Could not save the loot"
 
 
 func _item_name(index: int, cache: int) -> String:
+	if _is_heist(index):
+		return Heists.JOBS[_job_index(index)][1]
 	return "Shoes" if _is_mosque(index) else ("" if cache == 1 else HouseLoot.entry(index, cache)[0])
 
 
 func _loot_id(house: int, place: int) -> String:
+	if _is_heist(house):
+		return Heists.claim_id(_job_index(house))
 	return "mosque:bascarsija:shoes:%d" % place if _is_mosque(house) else "%d:%d" % [house, place]
 
 

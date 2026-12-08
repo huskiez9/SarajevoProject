@@ -93,6 +93,7 @@ static func _make_card(sprite: Texture2D, sway: float, range_m: Vector2, shadows
 	material.shader = FOLIAGE
 	material.set_shader_parameter("sprite", sprite)
 	material.set_shader_parameter("sway", sway)
+	material.set_shader_parameter("painted_grid", Vector2(116,148) if shadows else Vector2(64,82))
 	if sprite == GROUND_SPRITES[2] or sprite == GROUND_SPRITES[3]:
 		material.set_shader_parameter("petal_bounce", .24)
 	material.set_shader_parameter("bend_base", .23 if shadows else .0)

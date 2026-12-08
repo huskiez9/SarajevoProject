@@ -37,9 +37,15 @@ void vertex() {
 }
 
 void fragment() {
-	vec4 texel = texture(artwork,UV);
 	vec2 cell = floor(UV*atlas_grid);
 	vec2 point = fract(UV*atlas_grid);
+	vec2 pixels = animal == 0 ? vec2(76,58) : (animal == 1 ? vec2(62,48) : vec2(62,46));
+	vec2 local_pixel = point*pixels;
+	float footprint = max(length(dFdx(local_pixel)),length(dFdy(local_pixel)));
+	vec2 pixel_uv = (cell + (floor(local_pixel)+.5)/pixels)/atlas_grid;
+	vec4 original = texture(artwork,UV);
+	vec4 pixel = textureGrad(artwork,pixel_uv,dFdx(UV),dFdy(UV));
+	vec4 texel = mix(pixel,original,smoothstep(.68,1.48,footprint));
 	vec3 paint = texel.rgb;
 	float source_tone = luminance(paint);
 	if (animal == 0) {

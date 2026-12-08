@@ -1,6 +1,6 @@
 """Projecting construction details on the existing mapped building envelopes."""
 import numpy as np
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point
 
 import details
 
@@ -23,7 +23,7 @@ def edge_list(poly):
             yield span,index,a,b,axis,np.array([axis[1],-axis[0]])
 
 
-def build(tile, poly, tags, facade, grade, roof_floor, roof_material, roof_height, *, pitched):
+def build(tile, poly, tags, facade, grade, roof_floor, roof_material, roof_height, *, pitched, ridge=None):
     kind = tags.get("building", "")
     if (facade in CUSTOM or tags.get("building:part")
             or kind in {"roof", "stadium", "grandstand", "carport", "shed", "garage", "garages",
@@ -37,14 +37,22 @@ def build(tile, poly, tags, facade, grade, roof_floor, roof_material, roof_heigh
     masonry = facade in {"PeriodFacade", "Stone", "Brick", "LargeStone", "LargeOchre", "Institution"}
     finish = "DarkWood" if pitched and small_house else "FrontageStone" if masonry else "FrontageConcrete"
     edges = sorted(edge_list(poly), key=lambda item: -item[0])
+    framed_eaves = 0
     for span,_,a,b,axis,normal in edges[:4 if not small_house else 3]:
         if pitched and abs(roof_height(a)-roof_height(b)) > .36:
             continue
-        # A short overhang reads as an actual roof edge even against the sky.
-        if not details.clear_projection(poly,a+axis*.16,b-axis*.16,normal,.35):
+        eave_width = .45 if pitched and small_house else .32 if pitched else .19
+        if not details.clear_projection(poly,a+axis*.16,b-axis*.16,normal,max(.35,eave_width+.04)):
             continue
-        finish_eave(tile, a, b, axis, normal, roof_height, finish, .32 if pitched else .19)
+        finish_eave(tile, a, b, axis, normal, roof_height, finish, eave_width)
+        if small_house and pitched and span >= 3.6 and seed % 4 == 0 and framed_eaves < 2:
+            exposed_rafters(tile, a, b, axis, roof_height, eave_width)
+            framed_eaves += 1
 
+    if small_house and ridge is not None:
+        ridge_tiles(tile, poly, *ridge, roof_height, roof_material)
+    if small_house and pitched and seed % 7 == 1:
+        roof_drain(tile, poly, edges, roof_height, grade, seed)
     if pitched and small_house and (seed%5 != 0):
         chimney(tile, poly, center, roof_height, seed, roof_material)
     elif not pitched and stories > 8.6 and poly.area > 95 and seed%3 != 0:
@@ -72,6 +80,62 @@ def finish_eave(tile, a, b, axis, normal, roof_height, material, width):
                  p(outer_b,top_b),p(outer_a,top_a))
     details.quad(tile,material,p(a,top_a-depth),p(outer_a,top_a-depth),
                  p(outer_b,top_b-depth),p(b,top_b-depth))
+
+
+def exposed_rafters(tile, a, b, axis, roof_height, eave_width):
+    span = np.linalg.norm(b-a)
+    count = min(6, max(3, round(span/1.60)))
+    for offset in np.linspace(.45, span-.45, count):
+        at = a + axis*offset
+        y = roof_height(at)
+        details.slab(tile, "DarkWood", at-axis*.060, at+axis*.060,
+                     y-.29, y-.13, eave_width+.015)
+
+
+def ridge_tiles(tile, poly, center, axis, roof_height, material):
+    reach = np.linalg.norm(np.asarray(poly.bounds)[2:] - np.asarray(poly.bounds)[:2])
+    line = LineString([center-axis*reach, center+axis*reach])
+    ridge = line.intersection(poly.buffer(-.27, quad_segs=1))
+    normal = np.array([axis[1],-axis[0]])
+    cap = "FrontageMetal" if material == "SlateRoof" else "Terracotta"
+    for segment in getattr(ridge, "geoms", [ridge]):
+        if segment.geom_type != "LineString" or segment.length < 1.4:
+            continue
+        a, b = np.asarray(segment.coords)[[0,-1]]
+        ridge_y = roof_height((a+b)*.5)
+        # A low three-facet cap follows the same crest as the host roof.
+        profile = [(-.15,-.085),(-.075,.055),(.075,.055),(.15,-.085)]
+        for (left, low), (right, high) in zip(profile, profile[1:]):
+            def vertex(point, offset, rise):
+                x,z = point + normal*offset
+                return x, ridge_y+rise, z
+            details.quad(tile, cap, vertex(a,left,low), vertex(b,left,low),
+                         vertex(b,right,high), vertex(a,right,high))
+
+
+def roof_drain(tile, poly, edges, roof_height, grade, seed):
+    ordered = sorted(edges, key=lambda edge: roof_height((edge[2]+edge[3])*.5))
+    for span,_,a,b,axis,normal in ordered:
+        if span < 4.8 or abs(roof_height(a)-roof_height(b)) > .17:
+            continue
+        start, end = a+axis*.19, b-axis*.19
+        if not details.clear_projection(poly,start,end,normal,.54):
+            continue
+        height = (roof_height(a)+roof_height(b))*.5
+        depths = (.35,.48)
+        gutter_start, gutter_end = start+normal*depths[0], end+normal*depths[0]
+        details.slab(tile, "FrontageMetal", gutter_start, gutter_end, height-.26,
+                     height-.145, depths[1]-depths[0])
+        point = a+axis*.67 if seed%2 == 0 else b-axis*.67
+        ground = float(details.elevation(*point))
+        if height-max(ground,grade-1.2) > 2.0:
+            pipe = point + normal*.10
+            details.slab(tile, "FrontageMetal", pipe-axis*.042, pipe+axis*.042,
+                         max(ground,grade-1.2)+.24, height-.46, .085)
+            head = point+normal*.14
+            details.slab(tile, "FrontageMetal", head-axis*.055, head+axis*.055,
+                         height-.53,height-.23,.30)
+        return
 
 
 def clear_roof(poly, at, radius):
@@ -129,12 +193,16 @@ def masonry_details(tile, poly, edges, grade, roof, facade):
                 for story in range(1,min(3,int((roof-grade)/3.05))):
                     center = grade+(story+.50)*3.05
                     details.slab(tile,"FrontageStone",p-axis*width,p+axis*width,
-                                 center-.93,center-.82,.19)
+                                 center-.93,center-.86,.15)
+                    details.slab(tile,"FrontageStone",p-axis*(width+.035),p+axis*(width+.035),
+                                 center-.86,center-.80,.24)
                     details.slab(tile,"FrontageStone",p-axis*width,p+axis*width,
                                  center+.82,center+.94,.115)
         if 9.8 < roof-grade and span > 10:
             band = grade+3.11
-            details.slab(tile,"FrontageStone",a+axis*.10,b-axis*.10,band,band+.115,.17)
+            for rise, height, depth in ((-.045,.060,.13),(.015,.106,.23),(.121,.050,.18)):
+                details.slab(tile, "FrontageStone", a+axis*.10, b-axis*.10,
+                             band+rise, band+rise+height, depth)
 
 
 def house_entry(tile, poly, edges, grade, roof, facade):

@@ -33,7 +33,17 @@ modes.add_argument("--facades-only", action="store_true",
                    help="Generate the physical street-front details for long buildings")
 modes.add_argument("--neighborhoods-only", action="store_true",
                     help="Generate optional mapped open spaces and residential yards")
+parser.add_argument("--architecture-tile", action="append", default=[], metavar="X,Z",
+                    help="Limit architectural trim output to one or more district tiles")
 args = parser.parse_args()
+if args.architecture_tile and not args.architecture_only:
+    parser.error("--architecture-tile requires --architecture-only")
+try:
+    architecture_tiles = {tuple(map(int, tile.split(","))) for tile in args.architecture_tile}
+    if any(len(tile) != 2 for tile in architecture_tiles):
+        raise ValueError
+except ValueError:
+    parser.error("each --architecture-tile must be an integer X,Z pair")
 WORK = args.source_data
 OUTPUT = args.output_city / ("architecture" if args.architecture_only
                              else "frontages" if args.facades_only else "districts")
@@ -497,7 +507,7 @@ for poly, tags in buildings:
     center = poly.representative_point()
     x, z = center.x, center.y
     tile = key(x,z)
-    if tile not in target_tiles:
+    if tile not in target_tiles or (architecture_tiles and tile not in architecture_tiles):
         continue
     coords, indices = triangulate(poly)
     if not len(indices):
@@ -596,6 +606,7 @@ for poly, tags in buildings:
     if args.architecture_only:
         height_at = lambda point: roof_floor
         pitched = False
+        ridge = None
         if style in ("gabled","hipped","pyramidal") and not poly.interiors and poly.area < 2500:
             rect = np.asarray(poly.minimum_rotated_rectangle.exterior.coords)[:4]
             edges = np.roll(rect,-1,axis=0)-rect
@@ -606,6 +617,7 @@ for poly, tags in buildings:
             span = max(.75,np.ptp((coords-middle) @ cross)*.5)
             peak = np.clip(num(tags.get("roof:height"), span*.42), .65, 5.0)
             height_at = lambda point: roof_floor + peak * np.clip(1-abs((point-middle) @ cross)/span,0,1)
+            ridge = (middle, axis)
             pitched = True
         elif style == "skillion":
             rect = np.asarray(poly.minimum_rotated_rectangle.exterior.coords)[:4]
@@ -617,7 +629,7 @@ for poly, tags in buildings:
             height_at = lambda point: roof_floor + point @ slope - base_level
             pitched = True
         architecture_count += building_trim.build(tile,poly,tags,facade,typical,roof_floor,
-            roof_material,height_at,pitched=pitched)
+            roof_material,height_at,pitched=pitched,ridge=ridge)
         continue
     roof = np.full(len(coords), roof_floor)
     # Add a ridge by splitting the footprint into a pair of projected roof slopes.

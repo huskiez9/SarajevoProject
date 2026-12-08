@@ -1,6 +1,7 @@
 extends CharacterBody3D
 
 const WALK_SPEED := 4.2
+const SNEAK_SPEED := 2.05
 const RUN_SPEED := 6.5
 const JUMP_SPEED := 4.0
 const FLY_SPEED := 25.0
@@ -24,6 +25,8 @@ var called_stop := -1
 var stride_phase := 0.0
 var stride_strength := 0.0
 var sprinting := false
+var sneaking := false
+var sneak_eye_drop := 0.0
 var stride_speed := 0.0
 var carries_swing_momentum := false
 
@@ -42,7 +45,8 @@ func _process(delta: float) -> void:
 	stride_phase = fmod(stride_phase + delta * stride_speed * 1.65, TAU)
 	var sway := sin(stride_phase) * stride_strength
 	var rise := cos(stride_phase * 2.0) * stride_strength
-	eyes.position = rest_eye_position + Vector3(.015 * sway, .024 * rise, 0)
+	sneak_eye_drop = lerpf(sneak_eye_drop,.29 if sneaking else 0.0,blend)
+	eyes.position = rest_eye_position + Vector3(.015*sway,.024*rise-sneak_eye_drop,0)
 	eyes.fov = lerpf(eyes.fov, rest_fov + (4.0 if sprinting else 0.0), blend)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -69,6 +73,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		eyes.rotation.x = clampf(eyes.rotation.x - event.relative.y * MOUSE_SENSITIVITY, -1.5, 1.5)
 
 func _physics_process(delta: float) -> void:
+	sneaking = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_physical_key_pressed(KEY_CTRL) and not flying and tram_car < 0
 	stride_speed = 0.0
 	sprinting = false
 	if not ground_available:
@@ -111,7 +116,7 @@ func _physics_process(delta: float) -> void:
 	elif Input.is_physical_key_pressed(KEY_SPACE):
 		velocity.y = JUMP_SPEED
 
-	var speed := RUN_SPEED if Input.is_physical_key_pressed(KEY_SHIFT) else WALK_SPEED
+	var speed := SNEAK_SPEED if sneaking else (RUN_SPEED if Input.is_physical_key_pressed(KEY_SHIFT) else WALK_SPEED)
 	var was_grounded := is_on_floor()
 	if (not was_grounded or velocity.y > 0.0) and is_instance_valid(gear) and gear.can_swing():
 		if was_grounded:
@@ -231,6 +236,7 @@ func _flight_landing() -> Vector3:
 	return landing if _can_fit_at(landing) else takeoff_position
 
 func land_fast_travel(location: Vector3) -> void:
+	sneaking = false
 	flying = false
 	flight_toggle_requested = false
 	tram_car = -1

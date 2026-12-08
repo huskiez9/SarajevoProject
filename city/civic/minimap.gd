@@ -124,6 +124,16 @@ func _draw_landscape(box: Rect2, world_position: Vector2) -> void:
 				cropped.append(cropped[0])
 				draw_polyline(cropped, tint, 1.15)
 	_draw_loot_overlay(box, source, world_position, clip)
+	if expanded and is_instance_valid(houses):
+		var job: Dictionary = houses.next_target()
+		if not job.is_empty():
+			var target := _map_point(job.point, source, box).clamp(box.position+Vector2.ONE*11, box.end-Vector2.ONE*11)
+			draw_circle(target,8.0,FRAME,true,-1.0,true)
+			draw_circle(target,5.3,MenuArt.ICE_BLUE,true,-1.0,true)
+			if box.size.x > 330:
+				var text := "%d/10 · %s · Night" % [job.index+1,job.name]
+				draw_string(FONT,box.position+Vector2(155,-13),text,HORIZONTAL_ALIGNMENT_LEFT,
+					maxf(0,box.size.x-315.0),13,MenuArt.PAPER)
 	var pin := _map_point(world_position, source, box).clamp(box.position + Vector2.ONE * 9, box.end - Vector2.ONE * 9)
 	_draw_player(pin)
 	draw_rect(box, GOLD, false)
