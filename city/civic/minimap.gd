@@ -127,22 +127,63 @@ func _draw_landscape(box: Rect2, world_position: Vector2) -> void:
 				draw_polyline(cropped, tint, 1.15)
 	_draw_loot_overlay(box, source, world_position, clip)
 	_draw_market_overlay(box, source, world_position)
-	if expanded and is_instance_valid(houses):
-		var job: Dictionary = houses.next_target()
-		if not job.is_empty():
-			var target := _map_point(job.point, source, box).clamp(box.position+Vector2.ONE*11, box.end-Vector2.ONE*11)
-			draw_circle(target,8.0,FRAME,true,-1.0,true)
-			draw_circle(target,5.3,MenuArt.ICE_BLUE,true,-1.0,true)
-			if box.size.x > 330:
-				var text := "%d/10 · %s · Night" % [job.index+1,job.name]
-				draw_string(FONT,box.position+Vector2(155,-13),text,HORIZONTAL_ALIGNMENT_LEFT,
-					maxf(0,box.size.x-315.0),13,MenuArt.PAPER)
+	_draw_heist_target(box, source)
 	var pin := _map_point(world_position, source, box).clamp(box.position + Vector2.ONE * 9, box.end - Vector2.ONE * 9)
 	_draw_player(pin)
 	draw_rect(box, GOLD, false)
 	var north := Vector2(box.end.x - 11, box.position.y + 11)
 	draw_circle(north, 8, PAPER)
 	draw_string(FONT, north + Vector2(-3, 3), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, FRAME)
+
+
+func _draw_heist_target(box: Rect2, source: Rect2) -> void:
+	if not is_instance_valid(houses):
+		return
+	var job: Dictionary = houses.next_target()
+	if job.is_empty() or (not expanded and job.index > 0):
+		return
+	var starter: bool = job.index == 0
+	var raw := _map_point(job.point, source, box)
+	var padding := Vector2.ONE * (19 if expanded else 13)
+	var target := raw.clamp(box.position + padding, box.end - padding)
+	var tint := MenuArt.ORANGE if starter else MenuArt.ICE_BLUE
+	var radius := 8.0 if expanded else 5.5
+	if starter:
+		var pulse := fmod(Time.get_ticks_msec() / 1000.0, 1.4) / 1.4
+		draw_arc(target, radius + 3.0 + pulse * 11.0, 0, TAU, 32,
+			Color(tint, 1.0 - pulse * .8), 2.2, true)
+	draw_circle(target, radius + 2.0, MenuArt.INK, true, -1.0, true)
+	draw_circle(target, radius, tint, true, -1.0, true)
+	if not raw.is_equal_approx(target):
+		var forward := target.direction_to(raw)
+		var across := forward.orthogonal() * 4.0
+		var tip := target + forward * (radius + 6.0)
+		draw_colored_polygon(PackedVector2Array([tip, tip - forward * 8.0 + across, tip - forward * 8.0 - across]), tint)
+	elif starter:
+		draw_circle(target, 2.7, MenuArt.INK, true, -1.0, true)
+	if not expanded:
+		return
+	var heading: String = "START HERE  ·  1/10  " + job.name if starter else "%d/10  ·  %s" % [job.index + 1, job.name]
+	if box.size.x > 420:
+		draw_string(FONT, box.position + Vector2(155, -13), heading + "  ·  Night",
+			HORIZONTAL_ALIGNMENT_LEFT, maxf(0.0, box.size.x - 315.0), 13, tint)
+	if starter:
+		var distance := Vector2(player.global_position.x, player.global_position.z).distance_to(job.point)
+		var guide := "After dark  ·  Bring a lockpick"
+		if not raw.is_equal_approx(target):
+			guide = "%.1f km  ·  After dark" % (distance / 1000.0)
+		var label_width := 246.0
+		var origin := (target + Vector2(19, -24)).clamp(
+			box.position + Vector2(7, 7), box.end - Vector2(label_width + 7, 49))
+		if (Rect2(origin, Vector2(label_width, 42)).grow(10.0)).has_point(target):
+			origin.x = maxf(box.position.x + 7, target.x - label_width - 19)
+		draw_line(target, Vector2(clampf(target.x, origin.x, origin.x + label_width), origin.y + 21.0), tint, 2.0, true)
+		draw_rect(Rect2(origin, Vector2(label_width, 42)), MenuArt.INK)
+		draw_rect(Rect2(origin, Vector2(3, 42)), tint)
+		draw_string(FONT, origin + Vector2(10, 16), "FIRST HEIST  ·  " + job.name,
+			HORIZONTAL_ALIGNMENT_LEFT, label_width - 16, 12, MenuArt.PAPER)
+		draw_string(FONT, origin + Vector2(10, 32), guide,
+			HORIZONTAL_ALIGNMENT_LEFT, label_width - 16, 11, tint)
 
 
 func _draw_loot_overlay(box: Rect2, source: Rect2, here: Vector2, clip: PackedVector2Array) -> void:

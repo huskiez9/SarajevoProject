@@ -1,6 +1,7 @@
 extends Node3D
 
 const COLLISION_MARGIN := 72.0
+const OUTSKIRT_STOPS := ["Čengić vila", "Otoka", "Alipašin Most", "Stup", "Ilidža"]
 const VISIBLE_RADIUS := 2
 const COMPATIBILITY_RADIUS := 1
 const STREAM_INTERVAL := .065
@@ -583,10 +584,31 @@ func _add_trees(district: MeshInstance3D, trees: Array) -> void:
 	for form in species.size():
 		Plants.trees(district, species[form], form)
 
-func _restart_after_capture() -> void:
-	houses.retry_after_capture()
+func _restart_after_capture() -> String:
+	var site: Vector3 = houses.exit_position if houses.entered >= 0 else player.global_position
+	var candidates: Array[Dictionary] = []
+	for stop: Dictionary in player.tram.stops:
+		var point: Vector3 = stop.position
+		var distance := Vector2(site.x - point.x, site.z - point.z).length_squared()
+		if stop.name in OUTSKIRT_STOPS and distance > 320.0 ** 2 and available.has(_tile_at(point)):
+			candidates.append({"stop": stop, "distance": distance})
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.distance < b.distance)
+	for candidate in candidates:
+		var stop: Dictionary = candidate.stop
+		var tile := _tile_at(stop.position)
+		var state: Dictionary = await _prepare_relocation(tile)
+		var landing := _travel_landing(stop) if loaded.has(tile) else Vector3.INF
+		if landing != Vector3.INF:
+			_land_player(landing)
+			houses.retry_after_capture()
+			_finish_relocation(state)
+			return stop.name
+		_finish_relocation(state)
+	var state: Dictionary = await _prepare_relocation(_tile_at(player.spawn))
 	_land_player(player.spawn)
-	_update_districts(_tile_at(player.position))
+	houses.retry_after_capture()
+	_finish_relocation(state)
+	return ""
 
 
 func _at_tram_stop() -> bool:

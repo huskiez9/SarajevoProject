@@ -9,10 +9,13 @@ const SNEAK_SIGHT := 4.4
 const SIGHT_DOT := .63
 const BEAM_SLICES := 16
 const BEAM_BANDS := 4
-const CHASE_SPEED := 2.8
-const CHASE_LEASH := 3.5
+const CHASE_SPEED := 5.1
+const CHASE_LEASH := 14.0
+const CONTACT_SIZE := Vector3(.54, 1.74, .44)
 
 var player: CharacterBody3D
+var patrol_location := ""
+var contact_box := BoxShape3D.new()
 var sprite := Sprite3D.new()
 var path := PackedVector3Array()
 var step := 1
@@ -30,6 +33,7 @@ var beam_reach := 0.0
 
 
 func _ready() -> void:
+	contact_box.size = CONTACT_SIZE
 	sprite.texture = ART
 	sprite.hframes = 4
 	sprite.vframes = 3
@@ -116,10 +120,10 @@ func advance(delta: float, sees: bool) -> void:
 func _pursue(delta: float) -> bool:
 	var offset := player.global_position - global_position
 	offset.y = 0.0
-	if offset.length() <= .85:
+	if offset.length() <= .04:
 		return false
 	facing = offset.normalized()
-	var next := global_position + facing * minf(offset.length() - .85, CHASE_SPEED * delta)
+	var next := global_position + facing * minf(offset.length() - .04, CHASE_SPEED * delta)
 	if not return_trail.is_empty() and next.distance_to(return_trail[0]) > CHASE_LEASH:
 		return false
 	var space := get_world_3d().direct_space_state
@@ -200,29 +204,71 @@ func sees_player() -> bool:
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
 
+func touches_player() -> bool:
+	var offset := player.global_position - global_position
+	if absf(offset.y) > 1.9 or Vector2(offset.x, offset.z).length_squared() > 1.0:
+		return false
+	var space := get_world_3d().direct_space_state
+	var basis := Basis.looking_at(facing)
+	var shape_query := PhysicsShapeQueryParameters3D.new()
+	shape_query.shape = contact_box
+	shape_query.transform = Transform3D(basis, global_position + Vector3.UP * CONTACT_SIZE.y * .5)
+	shape_query.collision_mask = player.collision_layer
+	for hit in space.intersect_shape(shape_query, 16):
+		if hit.rid == player.get_rid():
+			var body_height := Vector3.UP * .85
+			var ray := PhysicsRayQueryParameters3D.create(
+				global_position + body_height, player.global_position + body_height, 1, [player.get_rid()])
+			return space.intersect_ray(ray).is_empty()
+	return false
+
+
 static func make_path(marker: Node3D, player_body: CharacterBody3D) -> PackedVector3Array:
 	var space := marker.get_world_3d().direct_space_state
-	for width: float in [4.8,3.5,2.25]:
-		for turn: int in 8:
-			var angle := turn*TAU/8
-			var axis := marker.global_basis.x.rotated(Vector3.UP,angle)
-			var outward := marker.global_basis.z.rotated(Vector3.UP,angle)
-			var center := marker.global_position+outward*2.8
-			var route := PackedVector3Array()
-			for i in 7:
-				var at := center+axis*lerpf(-width,width,float(i)/6)
-				var ground_ray := PhysicsRayQueryParameters3D.create(at+Vector3.UP*1.45,at-Vector3.UP*2.2,
-					3,[player_body.get_rid()])
-				var hit := space.intersect_ray(ground_ray)
-				if hit.is_empty() or hit.normal.y < .68 or (hit.collider.collision_layer & 10) != 0:
-					break
-				var point: Vector3 = hit.position+Vector3.UP*.035
-				if not route.is_empty():
-					var ray := PhysicsRayQueryParameters3D.create(route[-1]+Vector3.UP*1.03,
-						point+Vector3.UP*1.03,1,[player_body.get_rid()])
-					if not space.intersect_ray(ray).is_empty():
-						break
-				route.append(point)
-			if route.size() == 7:
+	for width: float in [4.8, 3.5, 2.25]:
+		for turn in 8:
+			var angle := turn * TAU / 8
+			var axis := marker.global_basis.x.rotated(Vector3.UP, angle)
+			var outward := marker.global_basis.z.rotated(Vector3.UP, angle)
+			var route := _sample_route(space, marker.global_position + outward * 2.8,
+				axis, width, 7, player_body.get_rid())
+			if not route.is_empty():
 				return route
 	return PackedVector3Array()
+
+
+static func make_street_path(center: Vector3, tangent: Vector3, player_body: CharacterBody3D) -> PackedVector3Array:
+	var space := player_body.get_world_3d().direct_space_state
+	var side := tangent.cross(Vector3.UP)
+	for half_length: float in [20.0, 13.0, 7.5]:
+		for side_offset: float in [2.5, -2.5, 5.0, -5.0, 0.0]:
+			for angle: float in [0.0, .20, -.20]:
+				var route := _sample_route(space, center + side * side_offset,
+					tangent.rotated(Vector3.UP, angle), half_length, 13, player_body.get_rid())
+				if not route.is_empty():
+					return route
+	return PackedVector3Array()
+
+
+static func _sample_route(space: PhysicsDirectSpaceState3D, center: Vector3, axis: Vector3,
+		half_length: float, point_count: int, player_rid: RID) -> PackedVector3Array:
+	var route := PackedVector3Array()
+	for i in point_count:
+		var at := center + axis * lerpf(-half_length, half_length, float(i) / (point_count - 1))
+		var ground_ray := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 1.45, at - Vector3.UP * 2.2,
+			3, [player_rid])
+		var hit := space.intersect_ray(ground_ray)
+		if hit.is_empty() or hit.normal.y < .68 or (hit.collider.collision_layer & 10) != 0:
+			return PackedVector3Array()
+		var point: Vector3 = hit.position + Vector3.UP * .035
+		if not route.is_empty():
+			if absf(route[-1].y - point.y) > .68:
+				return PackedVector3Array()
+			for height in [.34, 1.03]:
+				var clearance := Vector3.UP * float(height)
+				var ray := PhysicsRayQueryParameters3D.create(route[-1] + clearance,
+					point + clearance, 1, [player_rid])
+				if not space.intersect_ray(ray).is_empty():
+					return PackedVector3Array()
+		route.append(point)
+	return route

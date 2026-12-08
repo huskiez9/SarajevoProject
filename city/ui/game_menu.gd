@@ -199,14 +199,18 @@ func _caught(location: String) -> void:
 
 
 func _retry_capture() -> void:
-	if wipe.visible:
+	if wipe.visible or traveling:
 		return
 	_wipe_to(_restart_after_capture, true)
 
 
 func _restart_after_capture() -> void:
-	restart_after_capture.call()
+	traveling = true
+	var stop: String = await restart_after_capture.call()
 	_show_screen(Screen.PLAY)
+	traveling = false
+	if not stop.is_empty():
+		context.show_notice("Dropped off near %s tram stop" % stop, 5.0)
 
 
 func _show_screen(next: Screen) -> void:
@@ -467,7 +471,7 @@ func _build_screen() -> void:
 		var caught_label := Label.new()
 		caught_label.text = "Caught near " + captured_at
 		content.add_child(caught_label)
-		_button("Retry from the street", _retry_capture).grab_focus()
+		_button("Continue from the outskirts", _retry_capture).grab_focus()
 	elif screen == Screen.PAUSE:
 		_heading("Paused", 55)
 		_button("Resume", func() -> void: _navigate(Screen.PLAY)).grab_focus()

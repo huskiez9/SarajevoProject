@@ -25,6 +25,7 @@ const CACHE_COUNT := 3
 const HOLD_TIME := 1.65
 const LANDMARK_HOLD_TIME := 2.8
 const PATROL_RADIUS := 32.0
+const STREET_PATROL_RADIUS := 65.0
 const REACH := 2.35
 const MOSQUE := "Baščaršijska džamija"
 const MOSQUE_ENTRANCE := [149.0, 49.52, -116.6, PI]
@@ -34,10 +35,12 @@ var transitioning := false
 var transition: HeistTransition
 var grounded_heists: Dictionary = {}
 var guards: Dictionary[int, LandmarkGuard] = {}
+var indoor_guards: Array[LandmarkGuard] = []
 var failed_routes: Dictionary = {}
 var patrol_refresh := 0.0
 var caught := false
 var guard_warning := false
+var guard_chasing := false
 var previous_camera_environment: Environment
 var inventory: Inventory
 var gear: Gear
@@ -214,14 +217,16 @@ func _physics_process(delta: float) -> void:
 	var pressed := down and not was_down
 	was_down = down
 	if entered >= 0:
-		_update_inside(pressed)
+		_update_indoor_patrols(delta)
+		if not caught:
+			_update_inside(pressed)
 	else:
 		_update_patrols(delta)
-		if caught:
-			return
-		_update_street(down, delta, pressed)
-		if guard_warning:
-			prompt = "Guard watching · C  Toggle Sneak" if prompt.is_empty() else prompt + "   ·   Guard watching"
+		if not caught:
+			_update_street(down, delta, pressed)
+	if not caught and guard_warning:
+		var warning := "Guard chasing · Shift  Run" if guard_chasing else "Guard watching · C  Toggle Sneak"
+		prompt = warning if prompt.is_empty() else prompt + "   ·   " + warning
 
 
 func blocks_market() -> bool:
@@ -322,7 +327,7 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 		if job > next_job():
 			prompt = "Locked · finish " + str(target.get("name","the previous landmark"))
 		else:
-			if _pick_lock(down, delta, LANDMARK_HOLD_TIME, str(Heists.JOBS[job][0])):
+			if _pick_lock(down, delta, LANDMARK_HOLD_TIME + job * .12, str(Heists.JOBS[job][0])):
 				_begin_heist(active)
 		return
 	if _is_mosque(active):
@@ -363,6 +368,7 @@ func _pick_lock(down: bool, delta: float, duration: float, location: String) -> 
 
 func _update_patrols(delta: float) -> void:
 	guard_warning = false
+	guard_chasing = false
 	if not atmosphere.is_night():
 		if not guards.is_empty():
 			_clear_guards()
@@ -371,18 +377,35 @@ func _update_patrols(delta: float) -> void:
 	if patrol_refresh <= 0:
 		patrol_refresh = .55
 		_refresh_patrols()
-	for index in guards:
-		var guard := guards[index]
-		var sees: bool = not player.flying and player.tram_car < 0 and guard.sees_player()
-		guard.suspicion = minf(1.0,guard.suspicion+delta/1.15) if sees else maxf(0.0,guard.suspicion-delta*2.6)
-		guard.advance(delta, sees)
-		guard_warning = guard_warning or guard.suspicion > .16
-		if guard.suspicion >= 1.0:
-			caught = true
-			held_time = 0.0
-			player.velocity = Vector3.ZERO
-			caught_by_guard.emit(Heists.JOBS[_job_index(index)][0])
+	for guard in guards.values():
+		if _check_guard(guard, delta):
 			return
+
+
+func _update_indoor_patrols(delta: float) -> void:
+	guard_warning = false
+	guard_chasing = false
+	var night: bool = atmosphere.is_night()
+	for guard in indoor_guards:
+		guard.visible = night
+		if night and _check_guard(guard, delta):
+			return
+
+
+func _check_guard(guard: LandmarkGuard, delta: float) -> bool:
+	var can_catch: bool = player.ground_available and not player.flying and player.tram_car < 0
+	var sees := can_catch and guard.sees_player()
+	guard.suspicion = minf(1.0, guard.suspicion + delta / 1.15) if sees else maxf(0.0, guard.suspicion - delta * 2.6)
+	guard.advance(delta, sees)
+	guard_warning = guard_warning or guard.suspicion > .16
+	guard_chasing = guard_chasing or (sees and not guard.return_trail.is_empty())
+	if not can_catch or not guard.touches_player():
+		return false
+	caught = true
+	held_time = 0.0
+	player.velocity = Vector3.ZERO
+	caught_by_guard.emit(guard.patrol_location)
+	return true
 
 
 func _refresh_patrols() -> void:
@@ -391,27 +414,60 @@ func _refresh_patrols() -> void:
 		var index := ENTRANCES.data.size()+1+job
 		var marker := markers[index]
 		var point := Vector2(marker.global_position.x,marker.global_position.z)
-		if point.distance_squared_to(street) > PATROL_RADIUS*PATROL_RADIUS:
-			if guards.has(index):
-				guards[index].queue_free()
-				guards.erase(index)
-			failed_routes.erase(index)
+		if not _needs_patrol(index, point.distance_squared_to(street), PATROL_RADIUS):
 			continue
-		if guards.has(index) or failed_routes.has(index):
+		if not grounded_heists.has(index) and not _ground_heist(index, marker):
 			continue
-		if not grounded_heists.has(index) and not _ground_heist(index,marker):
+		var route := LandmarkGuard.make_path(marker, player)
+		_spawn_patrol(index, route, Heists.JOBS[job][0])
+	var tram: Node = player.tram
+	if not is_instance_valid(tram):
+		return
+	for stop: int in tram.stops.size():
+		var index := markers.size() + stop
+		var station: Dictionary = tram.stops[stop]
+		var center: Vector3 = station.position
+		var point := Vector2(center.x, center.z)
+		if not _needs_patrol(index, point.distance_squared_to(street), STREET_PATROL_RADIUS):
 			continue
-		var route := LandmarkGuard.make_path(marker,player)
-		if route.is_empty():
-			failed_routes[index] = true
+		var tangent: Vector3 = tram.stop_view(stop, 4.0) - tram.stop_view(stop, -4.0)
+		tangent.y = 0.0
+		if tangent.is_zero_approx():
 			continue
-		var guard := LandmarkGuard.new()
-		guard.player = player
-		guard.path = route
-		guard.facing = route[0].direction_to(route[1])
-		add_child(guard)
-		guard.global_position = route[0]
-		guards[index] = guard
+		var route := LandmarkGuard.make_street_path(center, tangent.normalized(), player)
+		_spawn_patrol(index, route, station.name)
+
+
+func _needs_patrol(index: int, distance: float, radius: float) -> bool:
+	if distance > radius * radius:
+		if guards.has(index):
+			guards[index].queue_free()
+			guards.erase(index)
+		failed_routes.erase(index)
+		return false
+	return not guards.has(index) and not failed_routes.has(index)
+
+
+func _spawn_patrol(index: int, route: PackedVector3Array, location: String) -> void:
+	if route.is_empty():
+		failed_routes[index] = true
+		return
+	# Pick the far end so a patrol doesn't appear directly on top of the player.
+	if index >= markers.size() and route[0].distance_squared_to(player.global_position) < route[-1].distance_squared_to(player.global_position):
+		route.reverse()
+	guards[index] = _make_guard(self, route, location)
+
+
+func _make_guard(parent: Node3D, route: PackedVector3Array, location: String) -> LandmarkGuard:
+	var guard := LandmarkGuard.new()
+	guard.player = player
+	guard.patrol_location = location
+	guard.path = route
+	var heading := route[1] - route[0]
+	guard.facing = Vector3(heading.x, 0, heading.z).normalized()
+	parent.add_child(guard)
+	guard.global_position = route[0]
+	return guard
 
 
 func _clear_guards() -> void:
@@ -425,6 +481,7 @@ func _clear_guards() -> void:
 func retry_after_capture() -> void:
 	caught = false
 	guard_warning = false
+	guard_chasing = false
 	active = -1
 	held_time = 0.0
 	was_down = false
@@ -513,6 +570,11 @@ func _enter(index: int) -> void:
 		var details := HeistRooms.build(room, Heists.JOBS[_job_index(index)])
 		props.append(details.prop)
 		loot_points.append(details.reach)
+		for local_route: PackedVector3Array in details.patrols:
+			var route := PackedVector3Array()
+			for point in local_route:
+				route.append(room.to_global(point))
+			indoor_guards.append(_make_guard(room, route, Heists.JOBS[_job_index(index)][0]))
 	elif _is_mosque(index):
 		_furnish_mosque()
 	else:
@@ -533,6 +595,7 @@ func _leave() -> void:
 	player.rotation.y = exit_yaw
 	player.reset_physics_interpolation()
 	gear.set_indoor(false)
+	indoor_guards.clear()
 	room.queue_free()
 	room = null
 	entered = -1
@@ -558,6 +621,8 @@ func _update_inside(pressed: bool) -> void:
 	for i in loot_points.size():
 		var distance := loot_points[i].distance_squared_to(local)
 		if distance < best and not inventory.claimed.has(_loot_id(entered, i)):
+			if _is_heist(entered) and not _artifact_visible(props[i]):
+				continue
 			best = distance
 			closest = i
 	if closest < 0:
@@ -574,6 +639,13 @@ func _update_inside(pressed: bool) -> void:
 			gear.message = "Next target · " + str(target.name) if not target.is_empty() else "All ten landmark heists complete"
 	else:
 		gear.message = "Could not save the loot"
+
+
+func _artifact_visible(prop: Node3D) -> bool:
+	var ray := PhysicsRayQueryParameters3D.create(
+		player.global_position + Vector3.UP * 1.25, prop.global_position + Vector3.UP * .15,
+		1, [player.get_rid()])
+	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
 
 func _item_name(index: int, cache: int) -> String:

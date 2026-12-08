@@ -5,15 +5,16 @@ const Art := preload("res://city/art.gd")
 const Loot := preload("res://city/civic/house_loot.gd")
 const WALL_TEXTURES := ["bay_plaster","plaster","bay_plaster","limestone","ochre_plaster",
 	"limestone","plaster","limestone","ochre_plaster","limestone"]
+const INDOOR_GUARD_COUNTS := [1, 1, 2, 2, 2, 3, 3, 4, 4, 5]
 const FLOOR_TEXTURES := ["wood","bazaar_oak","wood","setts","pavers",
 	"slate_paving","bazaar_oak","pavers","market_pavers","limestone_ledge"]
 
 
 static func build(parent: Node3D, job: Array) -> Dictionary:
-	var depth: float = job[6]
 	var kind: int = job[3]
 	var job_index := Heists.JOBS.find(job)
-	var width := 8.0 + (depth - 9.0) * .59
+	var depth := float(job[6]) + 2.0 + job_index * 1.05
+	var width := 9.5 + job_index * .80
 	var ceiling := 3.60 if kind == Heists.Room.HOME else 4.7 + (depth-10.0)*.21
 	var main := Color(job[4])
 	var accent := Color(job[5])
@@ -92,12 +93,15 @@ static func build(parent: Node3D, job: Array) -> Dictionary:
 	_box(parent,Vector3(0,.19,altar_z-.76),Vector3(3.9,.34,.34),slab)
 	_box(parent,Vector3(0,2.82,altar_z-.78),Vector3(3.6,.14,.15),trim)
 	_signature(parent,job_index,width,altar_z,wall,recess,trim)
-	var plinth := Vector3(0,.52,altar_z+.72)
-	_box(parent,plinth,Vector3(1.47,1.04,.82),slab,true)
-	_box(parent,plinth+Vector3.UP*.50,Vector3(1.56,.105,.88),trim)
-	var item := Loot.build(parent,plinth+Vector3.UP*.61,[job[1],.56])
+	_partition_hall(parent, job_index, kind, width, depth, wall, trim, recess)
+	var plinth := _artifact_plinth(parent, job_index, width, depth, slab, trim, recess)
+	var item := Loot.build(parent, plinth + Vector3.UP * .61, [job[1], .56])
 	var glass := _paint(Color("#c79c62"),.42)
-	for pos: Vector3 in [Vector3(0,2.99,1.37), Vector3(0,3.03,z), Vector3(0,2.99,altar_z+1.13)]:
+	var lamps: Array[Vector3] = [Vector3(0,2.99,1.37), Vector3(0,3.03,z), Vector3(0,2.99,altar_z+1.13)]
+	if job_index >= 4:
+		lamps.append(Vector3(-width * .32, 2.85, altar_z + 2.5))
+		lamps.append(Vector3(width * .32, 2.85, altar_z + 2.5))
+	for pos in lamps:
 		var drop := ceiling-pos.y-.18
 		_box(parent,pos+Vector3.UP*(drop*.5+.13),Vector3(.035,drop,.035),recess)
 		_box(parent,pos,Vector3(.24,.28,.24),glass)
@@ -109,7 +113,79 @@ static func build(parent: Node3D, job: Array) -> Dictionary:
 		light.light_energy = 1.15
 		light.omni_range = 7.5
 		parent.add_child(light)
-	return {"prop":item,"reach":Vector3(0,.10,plinth.z+.83)}
+	return {"prop": item, "reach": Vector3(plinth.x, .10, plinth.z + .88),
+		"patrols": _patrol_routes(job_index, width, depth)}
+
+
+static func _partition_hall(parent: Node3D, job: int, kind: int, width: float, depth: float,
+		wall: Material, trim: Material, timber: Material) -> void:
+	if job == 0:
+		# A low bench gives the first room one forgiving place to break sight.
+		_box(parent, Vector3(-1.5, .53, -.5), Vector3(1.4, 1.06, .42), timber, true)
+		return
+	var count := 1 + floori(job / 3.0)
+	for index in count:
+		var along := 1.0 - (depth - 4.8) * float(index + 1) / (count + 1)
+		var middle := (1.0 if (job + index) % 2 == 0 else -1.0) * minf(.9, width * .07)
+		var length := width * (.40 + job * .012)
+		var height := 1.85 + job * .055
+		var screen := timber if kind in [Heists.Room.HOME, Heists.Room.MOSQUE, Heists.Room.THEATRE] else wall
+		_box(parent, Vector3(middle, height * .5, along), Vector3(length, height, .36), screen, true)
+		_box(parent, Vector3(middle, height, along), Vector3(length + .14, .14, .48), timber)
+		_box(parent, Vector3(middle, .15, along), Vector3(length + .14, .30, .49), trim)
+		var bays := maxi(2, floori(length / 1.12))
+		for bay in bays + 1:
+			var x := middle - length * .5 + length * float(bay) / bays
+			_box(parent, Vector3(x, height * .5, along), Vector3(.15, height, .45), trim)
+			if bay < bays and screen == timber:
+				for side in [-1.0, 1.0]:
+					var panel := Vector3(x + length / bays * .5, height * .62, along + side * .194)
+					_box(parent, panel, Vector3(length / bays * .67, height * .43, .04), wall)
+	if job >= 4:
+		var length := 2.0 + job * .12
+		for side in [-1.0, 1.0]:
+			var at := Vector3(side * width * .185, 1.12, 3.4 - depth + 1.0 + length * .5)
+			_box(parent, at, Vector3(.26, 2.24, length), wall, true)
+			_box(parent, at + Vector3.UP * 1.10, Vector3(.38, .15, length + .12), trim)
+
+
+static func _artifact_plinth(parent: Node3D, job: int, width: float, depth: float,
+		slab: Material, trim: Material, timber: Material) -> Vector3:
+	# Different buildings put the piece in different alcoves or behind a side display.
+	var stash_columns := [0.0, -.19, .21, -.23, .27, -.27, 0.0, .27, -.27, .28]
+	var offsets := [2.0, 2.0, 2.5, 2.5, 1.85, 2.15, 1.95, 2.25, 1.70, 1.85]
+	var plinth := Vector3(width * stash_columns[job], .52, 3.4 - depth + offsets[job])
+	_box(parent, plinth, Vector3(1.30, 1.04, .82), slab, true)
+	_box(parent, plinth + Vector3.UP * .50, Vector3(1.43, .105, .89), trim)
+	if job >= 2:
+		for side in [-1.0, 0.0, 1.0]:
+			var display := Vector3(side * width * .245, .54, 3.4 - depth + 1.85)
+			if absf(display.x - plinth.x) < 1.5:
+				continue
+			_box(parent, display, Vector3(1.22, 1.08, .71), timber, true)
+			_box(parent, display + Vector3.UP * .56, Vector3(1.29, .12, .77), trim)
+			_box(parent, display + Vector3.UP * .78, Vector3(.35, .35, .32), slab)
+	return plinth
+
+
+static func _patrol_routes(job: int, width: float, depth: float) -> Array[PackedVector3Array]:
+	var routes: Array[PackedVector3Array] = []
+	var front := -.65
+	var back := 3.4 - depth + .85
+	var count: int = INDOOR_GUARD_COUNTS[job]
+	for index in count:
+		var side := -1.0 if index % 2 == 0 else 1.0
+		var bays := ceili(count * .5) if side < 0 else floori(count * .5)
+		var lane := width * .5 - (1.85 if job >= 8 else 1.65)
+		var bay := int(index / 2.0)
+		var start := lerpf(front, back, float(bay) / bays)
+		var end := lerpf(front, back, float(bay + 1) / bays)
+		routes.append(PackedVector3Array([
+			Vector3(side * lane, .035, start - .5),
+			Vector3(side * lane, .035, end + .5),
+		]))
+	return routes
+
 
 
 static func _window_bay(parent: Node3D, x: float, z: float, side: float, kind: int,
