@@ -21,10 +21,10 @@ func _ready() -> void:
 	sprite.texture = ART
 	sprite.hframes = 4
 	sprite.vframes = 3
-	sprite.pixel_size = .016
+	sprite.pixel_size = .008
 	sprite.position.y = .96
 	sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	add_child(sprite)
 

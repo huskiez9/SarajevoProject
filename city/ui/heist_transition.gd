@@ -34,12 +34,12 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO,size),Art.INK)
 	var t := smoothstep(0.0,1.0,elapsed)
 	var at := Vector2(lerpf(w*.12,w*.87,t),lerpf(h*.71,h*.42,t))
-	draw_set_transform(at,-.18,Vector2.ONE*unit)
+	draw_set_transform(at,-atan2(h*.29,w*.75),Vector2.ONE*unit)
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(-350,-18),Vector2(82,-18),Vector2(109,24),Vector2(-318,24)
 	]),Art.ORANGE)
 	draw_line(Vector2(-245,36),Vector2(52,36),Art.ICE_BLUE,5.0,true)
-	_draw_runner(elapsed*TAU*3.6)
+	_draw_runner()
 	draw_set_transform(Vector2.ZERO)
 	var width := w*.84
 	var points := maxi(12,roundi(39*unit))
@@ -49,17 +49,25 @@ func _draw() -> void:
 	draw_string(type,Vector2(w*.08,h*.19),title,HORIZONTAL_ALIGNMENT_LEFT,width,points,Art.PAPER)
 
 
-func _draw_runner(phase: float) -> void:
-	var hip := Vector2(0,2+sin(phase*2.0)*3.0)
-	var shoulder := hip+Vector2(13,-32)
-	for index in 2:
-		var angle := phase+PI*index
-		var knee := hip+Vector2(sin(angle)*26,23-6*cos(angle))
-		var foot := knee+Vector2(sin(angle-.90)*21,18-8*sin(angle))
-		var elbow := shoulder+Vector2(-sin(angle)*20-2,15)
-		var hand := elbow+Vector2(13+7*cos(angle),-12)
-		var ink := Art.PAPER if index==1 else Art.ICE_BLUE
-		draw_polyline(PackedVector2Array([hip,knee,foot]),ink,7.0,true)
-		draw_polyline(PackedVector2Array([shoulder,elbow,hand]),ink,5.5,true)
-	draw_line(hip,shoulder,Art.PAPER,13.0,true)
-	draw_circle(shoulder+Vector2(7,-14),9.1,Art.PAPER,true,-1.0,true)
+func _draw_runner() -> void:
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-7,-3), Vector2(6,0), Vector2(-18,26),
+		Vector2(-46,35), Vector2(-48,28), Vector2(-25,18)
+	]),Art.ICE_BLUE)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(7,-32), Vector2(16,-29), Vector2(0,-11),
+		Vector2(-24,-18), Vector2(-22,-24), Vector2(-4,-20)
+	]),Art.ICE_BLUE)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(12,-38), Vector2(24,-33), Vector2(15,-12),
+		Vector2(3,1), Vector2(-11,-2), Vector2(-3,-22)
+	]),Art.PAPER)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-8,-6), Vector2(7,-8), Vector2(33,6), Vector2(31,15),
+		Vector2(14,38), Vector2(5,36), Vector2(22,12), Vector2(-6,6)
+	]),Art.PAPER)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(17,-34), Vector2(25,-34), Vector2(29,-20),
+		Vector2(46,-26), Vector2(49,-18), Vector2(23,-10)
+	]),Art.PAPER)
+	draw_circle(Vector2(24,-46),9.5,Art.PAPER,true,-1.0,true)
