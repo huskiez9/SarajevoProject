@@ -3,9 +3,31 @@ extends RefCounted
 const SURFACE_SHADER := preload("res://city/metric_surfaces.gdshader")
 const RIVER_SHADER := preload("res://city/river.gdshader")
 const TEXTURE_PATH := "res://city/retro_textures/"
+const SURFACE_PHOTOS := {
+	"lime": ["Facade", "LargeLime", "BayPlaster", "SvrzoPlaster", "InatWall", "CarevaPlaster", "BegovaPlaster", "AlipasinaWall", "MagribijaWall", "TheatreWall", "AcademyWall"],
+	"ashlar": ["FrontageStone", "Sacred", "Stone", "LargeStone", "Trim", "HallTrim", "CivicLimestone",
+		"PaleMosqueStone", "FerhadijaStone", "LedgeStone", "BridgeStone", "StoneUnderside", "Bank", "Plinth"],
+	"oak": ["DarkWood", "LedgeWood", "Bazaar", "BazaarOak", "BazaarGreen", "Shed", "GoalTimber"],
+	"stucco": ["PeriodFacade", "PresidencyWall", "DespicWall", "MarkaleWall", "CityHall", "LargeOchre",
+		"Apartment", "Commercial", "Institution", "Industrial", "Utility"],
+	"terracotta": ["TileRoof", "SlateRoof", "WeatheredRoof", "Terracotta"],
+	"setts": ["Setts", "Pavers", "SquarePaving", "Path", "PlayGravel"],
+	"asphalt": ["Asphalt", "Bridge", "ParkingSurface", "TramInset"],
+	"concrete": ["FrontageConcrete", "FrontageDeck", "Concrete", "CourtSurface", "FlatRoof", "HallSteps", "TerraceConcrete", "BridgeUnderside", "StadiumWall"],
+	"copper": ["Copper", "Lead", "Metal", "StreetIron", "TramSteel"],
+	"meadow": ["Green", "NeighborhoodLawn", "QuietGround", "SportsTurf", "SquareLawn", "YardGround"],
+	"soil": ["Ground", "GardenGround", "EarthBank", "Bed"],
+	"brick": ["Brick", "LargeBrick"],
+}
 const LARGE_STYLES := ["LargeLime", "LargeStone", "LargeOchre", "LargeBrick"]
 const STREET_FONT := preload("res://city/civic/street_font.tres")
 const TEXTURES := {
+	"FrontageStone": ["limestone_ledge", 1.55, 2],
+	"FrontageConcrete": ["concrete", 2.05, 2],
+	"FrontageDeck": ["concrete", 2.10, 2],
+	"FrontageMetal": ["iron_rail", .92, 2],
+	"DockShutter": ["ac_enamel", 1.05, 2],
+	"DockBollard": ["metal", .74, 2],
 	"StadiumWall": ["bridge_stone", 3.0, 2],
 	"GoalTimber": ["limestone_ledge", 1.2, 2],
 	"NeighborhoodLawn": ["grass", 5.6],
@@ -23,6 +45,21 @@ const TEXTURES := {
 	"ChessLight": ["limestone", 1.4],
 	"ChessDark": ["slate_paving", 1.4],
 	"PeriodFacade": ["aged_stucco", 2.75, 1, 1],
+	"PresidencyWall": ["aged_stucco", 3.25, 2],
+	"TheatreWall": ["limestone", 2.8, 2],
+	"CivicLimestone": ["limestone_ledge", 1.8, 2],
+	"CivicGlass": ["historic_glass", 1.0, 3],
+	"BegovaPlaster": ["han_whitewash", 2.5, 2],
+	"AlipasinaWall": ["han_whitewash", 2.5, 2],
+	"MagribijaWall": ["limewashed_house", 2.5, 2],
+	"PaleMosqueStone": ["limestone", 2.5, 2],
+	"CarevaPlaster": ["plaster", 2.5, 2],
+	"FerhadijaStone": ["sacred", 2.5, 2],
+	"SvrzoPlaster": ["limewashed_house", 2.6, 2],
+	"InatWall": ["limewashed_house", 2.55, 2],
+	"DespicWall": ["ochre_plaster", 2.5, 2],
+	"MarkaleWall": ["ochre_plaster", 2.5, 2],
+	"AcademyWall": ["plaster", 2.5, 2],
 	"ACHousing": ["ac_enamel", .66, 2],
 	"StreetIron": ["iron_rail", .73, 2],
 	"BazaarOak": ["bazaar_oak", .91, 2],
@@ -50,7 +87,7 @@ const TEXTURES := {
 	"Utility": ["utility", 2.4, 1], "Sacred": ["sacred", 2.45, 1], "CityHall": ["hall", 2.8, 1],
 	"HallTrim": ["hall_trim", 1.35, 2], "HallSteps": ["hall_trim", 1.35, 2], "Trim": ["limestone", 2.1, 2],
 	"Concrete": ["concrete", 3.8, 2], "BridgeStone": ["bridge_stone", 2.7, 2],
-	"DarkWood": ["wood", 1.9, 2], "Door": ["door", 1.0, 3], "BazaarDisplay": ["bazaar_display", 1.0, 3], "ArcadeDisplay": ["arcade_display", 1.0, 3],
+	"DarkWood": ["wood", 1.9, 2], "Door": ["door", 1.0, 3], "BazaarDisplay": ["bazaar_display_painted", 1.0, 3], "ArcadeDisplay": ["arcade_display_painted", 1.0, 3],
 	"ShopGlass": ["glass", 1.6, 2], "HistoricGlass": ["historic_glass", 1.15, 2],
 	"StainedGlass": ["stained", 1.35, 2], "Metal": ["metal", 1.5, 2], "LanternGlass": ["limestone", 1.5, 2],
 	"Lead": ["lead", 2.1, 2], "Copper": ["copper", 2.1, 2],
@@ -59,22 +96,21 @@ const TEXTURES := {
 	"RiverBed": ["bed", 2.3],
 	"KosevoSeats": ["terrace_kosevo", 2.7, 2], "GrbavicaSeats": ["terrace_grbavica", 2.7, 2],
 	"TerraceConcrete": ["terrace_concrete", 2.8, 2], "TerraceRoof": ["terrace_roof", 2.7, 2],
-	"ApotekaDisplay": ["apoteka_display", 1.0, 3], "ApotekaSign": ["apoteka_sign", 1.0, 3],
+	"ApotekaDisplay": ["apoteka_display_painted", 1.0, 3], "ApotekaSign": ["apoteka_sign_painted", 1.0, 3],
 }
-const PANEL_FILES := ["panel_home", "panel_home", "panel_home", "panel_office", "panel_store"]
 
 const BUILDING_FACES := ["Facade", "Stone", "Brick", "Industrial", "Bazaar", "Apartment",
 	"Commercial", "Institution", "Utility", "Sacred", "CityHall"]
 const DETAIL := {
-	"PeriodFacade": ["plaster_detail", 1.7, .23, "period_sash"],
-	"Facade": ["limewashed_house", 2.55, .68, "panel_shutters"],
-	"Stone": ["caravanserai_masonry", 2.65, .63, "panel_arched"],
-	"Brick": ["townhouse_brick", 2.25, .71, "panel_bay"],
-	"Industrial": ["seamed_workshop", 2.8, .58, "panel_workshop"],
-	"Bazaar": ["bazaar_timbers", 2.1, .53, "panel_lattice"],
-	"Apartment": ["plaster_detail", 2.9, .58, "panel_shutters"],
-	"Commercial": ["shop_ochre", 2.4, .52, "panel_bay"],
-	"Institution": ["han_whitewash", 2.8, .52, "panel_arched"],
+	"PeriodFacade": ["plaster_detail", 1.7, .23],
+	"Facade": ["limewashed_house", 2.55, .68],
+	"Stone": ["caravanserai_masonry", 2.65, .63],
+	"Brick": ["townhouse_brick", 2.25, .71],
+	"Industrial": ["seamed_workshop", 2.8, .58],
+	"Bazaar": ["bazaar_timbers", 2.1, .53],
+	"Apartment": ["plaster_detail", 2.9, .58],
+	"Commercial": ["shop_ochre", 2.4, .52],
+	"Institution": ["han_whitewash", 2.8, .52],
 	"Utility": ["seamed_workshop", 2.65, .57],
 	"Sacred": ["mosque_ashlar", 2.65, .77],
 	"CityHall": ["plaster_detail", 2.4, .13],
@@ -120,6 +156,7 @@ const FIELD_LIMIT := 20
 static var _field_boxes := PackedVector4Array()
 static var _field_axes := PackedVector4Array()
 static var _field_count := 0
+static var _photos: Dictionary[String, Texture2D] = {}
 static var _materials: Dictionary[String, ShaderMaterial] = {}
 
 static func apply_mesh_materials(instance: MeshInstance3D) -> void:
@@ -153,20 +190,17 @@ static func _build_material(name: String) -> ShaderMaterial:
 		return null
 	var mat := ShaderMaterial.new()
 	mat.shader = SURFACE_SHADER
+	mat.set_shader_parameter("historic_surfaces", preload("res://city/materials/historic_surfaces.png"))
+	mat.set_shader_parameter("facade_plots", preload("res://city/materials/facade_plots.png"))
+	mat.set_shader_parameter("lamp_spill", preload("res://city/materials/lamp_spill.png"))
 	mat.set_shader_parameter("material_tile", texture_file(data[0]))
 	mat.set_shader_parameter("tile_size", data[1])
 	mat.set_shader_parameter("projection", data[2] if data.size() > 2 else 0)
 	var panel: int = data[3] if data.size() > 3 else 0
 	mat.set_shader_parameter("panel_style", panel)
-	if name in ["Sacred", "CityHall"]:
-		mat.set_shader_parameter("window_density", .86)
-	elif name in ["Facade", "Stone", "Brick", "Utility"]:
-		mat.set_shader_parameter("window_density", .47)
-	if panel == 4:
-		mat.set_shader_parameter("upper_facade_panel", texture_file("panel_shutters"))
 	var detail: Array = DETAIL.get(name, [])
 	var layered := not detail.is_empty()
-	mat.set_shader_parameter("facade_panel", texture_file(detail[3] if detail.size() > 3 else PANEL_FILES[panel]))
+
 	if layered:
 		mat.set_shader_parameter("detail_tile", texture_file(detail[0]))
 		mat.set_shader_parameter("detail_scale", detail[1])
@@ -190,7 +224,7 @@ static func _build_material(name: String) -> ShaderMaterial:
 		mat.set_shader_parameter("material_glow", .34)
 	if name in LARGE_STYLES or name == "PeriodFacade":
 		mat.set_shader_parameter("period_facade", true)
-		mat.set_shader_parameter("facade_panel", texture_file("period_sash"))
+
 	if name == "PlaySteel":
 		mat.set_shader_parameter("material_color", Vector3(.82, 1.12, 1.17))
 	elif name == "CourtSurface":
@@ -207,7 +241,7 @@ static func _build_material(name: String) -> ShaderMaterial:
 		mat.set_shader_parameter("material_color", Vector3(.87, .77, .66))
 	if name in LARGE_STYLES:
 		mat.set_shader_parameter("large_style_code", LARGE_STYLES.find(name) + 1)
-		mat.set_shader_parameter("carved_course", texture_file("carved_stringcourse"))
+
 	if name in ["Facade", "Bazaar", "Apartment", "Commercial", "BayPlaster", "Utility"]:
 		mat.set_shader_parameter("use_house_colors", true)
 		mat.set_shader_parameter("house_colors", texture_file("house_colors"))
@@ -221,6 +255,56 @@ static func _build_material(name: String) -> ShaderMaterial:
 		mat.set_shader_parameter("stadium_cover", texture_file("stadium_roof"))
 	if role == 2:
 		mat.set_shader_parameter("timber_ochre", texture_file("ochre_plaster"))
+	if name == "PresidencyWall":
+		mat.set_shader_parameter("civic_wall", 1)
+	elif name == "TheatreWall":
+		mat.set_shader_parameter("civic_wall", 2)
+	if name in ["CivicLimestone", "HallTrim", "HallSteps", "Trim", "BridgeStone", "LedgeStone", "Concrete"]:
+		mat.set_shader_parameter("relief_strength", .75)
+	elif role in [2, 3, 4] or name in ["Asphalt", "Bridge", "Bank"]:
+		mat.set_shader_parameter("relief_strength", .65)
+	var color: Vector3 = {
+		"BegovaPlaster": Vector3(1.12, 1.11, 1.03),
+		"AlipasinaWall": Vector3(1.19, 1.19, 1.11),
+		"MagribijaWall": Vector3(1.23, 1.21, 1.08),
+		"PaleMosqueStone": Vector3(1.19, 1.19, 1.09),
+		"CarevaPlaster": Vector3(1.20, 1.17, 1.04),
+		"FerhadijaStone": Vector3(.86, .83, .75),
+		"SvrzoPlaster": Vector3(1.21, 1.20, 1.12),
+		"InatWall": Vector3(1.22, 1.18, 1.08),
+		"DespicWall": Vector3(.98, .60, .47),
+		"MarkaleWall": Vector3(1.29, 1.08, .72),
+		"AcademyWall": Vector3(1.12, 1.09, .99),
+	}.get(name, Vector3.ZERO)
+	if color != Vector3.ZERO:
+		mat.set_shader_parameter("material_color", color)
+	for kind: String in SURFACE_PHOTOS:
+		if name not in SURFACE_PHOTOS[kind]:
+			continue
+		if not _photos.has(kind):
+			_photos[kind] = load("res://city/materials/%s.png" % kind) as Texture2D
+		mat.set_shader_parameter("photo_surface", _photos[kind])
+		var grain_only := name in ["Lead", "Metal", "StreetIron", "TramSteel"]
+		var scale: float = {"lime": 2.3, "ashlar": 2.35, "oak": 1.15, "stucco": 2.7,
+			"terracotta": 2.2, "setts": 1.55, "asphalt": 1.45, "concrete": 2.1,
+			"copper": 1.9, "meadow": 1.15, "soil": 1.5, "brick": 2.0}[kind]
+		mat.set_shader_parameter("photo_scale", .74 if grain_only else scale)
+		mat.set_shader_parameter("photo_strength", .23 if grain_only else .66)
+		break
+	if name == "CityHall":
+		mat.set_shader_parameter("hall_masonry", true)
+	if name == "CivicGlass":
+		mat.set_shader_parameter("civic_glazing", true)
+	if name == "DockShutter":
+		mat.set_shader_parameter("shutter", true)
+		mat.set_shader_parameter("roughness", .61)
+	if name == "DockBollard":
+		mat.set_shader_parameter("material_color", Vector3(1.05, .77, .30))
+	if name == "FrontageMetal":
+		mat.set_shader_parameter("material_color", Vector3(.38, .41, .43))
+		mat.set_shader_parameter("roughness", .62)
+	if name in ["Asphalt", "Bridge", "ParkingSurface", "TramInset", "Setts", "SquarePaving"]:
+		mat.set_shader_parameter("street_damp", .75 if name in ["Asphalt", "Bridge", "TramInset"] else .40)
 	if name in ["ShopGlass", "HistoricGlass", "StainedGlass", "Copper", "Metal"]:
 		mat.set_shader_parameter("roughness", 0.56)
 	return mat

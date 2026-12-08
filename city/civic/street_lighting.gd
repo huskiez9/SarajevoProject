@@ -19,7 +19,7 @@ func _ready() -> void:
 	glass.shader = GLASS_SHADER
 	for i in MAX_ACTIVE_LIGHTS:
 		var lamp := SpotLight3D.new()
-		lamp.light_color = Color("#ffd19a")
+		lamp.light_color = Color("#ffc17c")
 		lamp.spot_range = 19.0
 		lamp.spot_angle = 55.0
 		lamp.spot_angle_attenuation = 1.35
@@ -97,7 +97,7 @@ func _process(delta: float) -> void:
 		var lamp := lamps[index]
 		lamp.global_position = row[1] + toward * _arm(row[3]) - Vector3.UP * .18
 		lamp.look_at(lamp.global_position + Vector3.DOWN + toward * .24)
-		lamp.light_energy = energy * lerpf(1.0, .55,
+		lamp.light_energy = energy * 1.20 * lerpf(1.0, .55,
 			smoothstep(ACTIVE_RADIUS * .65, ACTIVE_RADIUS, sqrt(row[0])))
 		lamp.show()
 	for index in range(visible_count, lamps.size()):
@@ -122,5 +122,8 @@ func _batch(parent: Node3D, mesh: PrimitiveMesh, material: Material, poses: Arra
 		instances.set_instance_transform(i, poses[i])
 	var batch := MultiMeshInstance3D.new()
 	batch.multimesh = instances
-	batch.visibility_range_end = 775.0
+	batch.visibility_range_end = 900.0
+	if material == glass:
+		batch.name = "StreetlampEmitters"
+		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(batch)

@@ -25,6 +25,7 @@ var stride_phase := 0.0
 var stride_strength := 0.0
 var sprinting := false
 var stride_speed := 0.0
+var carries_swing_momentum := false
 
 @onready var rest_eye_position: Vector3 = $Eyes.position
 @onready var rest_fov: float = $Eyes.fov
@@ -74,20 +75,24 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 		return
 	if _update_tram():
+		carries_swing_momentum = false
 		return
 	if flight_toggle_requested:
 		flight_toggle_requested = false
 		_toggle_flight()
 	if flying:
+		carries_swing_momentum = false
 		_fly(delta)
 		return
 	if is_instance_valid(gear) and gear.climb(delta):
+		carries_swing_momentum = false
 		return
 
 	var direction := basis * _movement_input().normalized()
 	if river_motion:
 		var water: Dictionary = river_motion.sample(self)
 		if not water.is_empty():
+			carries_swing_momentum = false
 			var paddle := Input.is_physical_key_pressed(KEY_SPACE)
 			river_motion.advance(self, water, direction, delta, paddle)
 			if paddle and is_on_wall() and not direction.is_zero_approx():
@@ -95,6 +100,7 @@ func _physics_process(delta: float) -> void:
 			return
 
 	if position.y < fall_limit:
+		carries_swing_momentum = false
 		position = spawn
 		velocity = Vector3.ZERO
 		reset_physics_interpolation()
@@ -106,11 +112,24 @@ func _physics_process(delta: float) -> void:
 		velocity.y = JUMP_SPEED
 
 	var speed := RUN_SPEED if Input.is_physical_key_pressed(KEY_SHIFT) else WALK_SPEED
-	velocity.x = direction.x * speed
-	velocity.z = direction.z * speed
 	var was_grounded := is_on_floor()
+	if (not was_grounded or velocity.y > 0.0) and is_instance_valid(gear) and gear.can_swing():
+		if was_grounded:
+			velocity.x = direction.x * speed
+			velocity.z = direction.z * speed
+		velocity = gear.swing_velocity(velocity, direction, delta)
+		carries_swing_momentum = true
+	elif carries_swing_momentum and not was_grounded:
+		var horizontal := Vector3(velocity.x, 0.0, velocity.z)
+		horizontal = (horizontal + direction * 2.0 * delta).limit_length(28.0)
+		velocity.x = horizontal.x
+		velocity.z = horizontal.z
+	else:
+		velocity.x = direction.x * speed
+		velocity.z = direction.z * speed
 	move_and_slide()
 	if is_on_floor():
+		carries_swing_momentum = false
 		var actual := get_real_velocity()
 		stride_speed = Vector2(actual.x, actual.z).length()
 		sprinting = speed == RUN_SPEED and stride_speed > WALK_SPEED
@@ -210,6 +229,21 @@ func _flight_landing() -> Vector3:
 		return takeoff_position
 	var landing: Vector3 = surface.position + Vector3.UP * 0.12
 	return landing if _can_fit_at(landing) else takeoff_position
+
+func land_fast_travel(location: Vector3) -> void:
+	flying = false
+	flight_toggle_requested = false
+	tram_car = -1
+	request_board = false
+	request_exit = false
+	called_stop = -1
+	tram_prompt = ""
+	carries_swing_momentum = false
+	ground_available = true
+	velocity = Vector3.ZERO
+	global_position = location
+	reset_physics_interpolation()
+
 
 func _can_fit_at(location: Vector3) -> bool:
 	var capsule := $Capsule as CollisionShape3D

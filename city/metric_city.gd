@@ -5,6 +5,8 @@ const VISIBLE_RADIUS := 2
 const COMPATIBILITY_RADIUS := 1
 const STREAM_INTERVAL := .065
 const DISTRICT_PATH := "res://city/districts/"
+const ARCHITECTURE_PATH := "res://city/architecture/"
+const FRONTAGE_PATH := "res://city/frontages/"
 const NEIGHBORHOOD_PATH := "res://city/neighborhoods/"
 const SebiljModel := preload("res://city/sebilj.gd")
 const Plants := preload("res://city/civic/plants.gd")
@@ -28,15 +30,31 @@ const RiverMotion := preload("res://city/river_motion.gd")
 const WATER_MATERIALS := ["MiljackaWater", "BosnaWater"]
 const BUILDING_MATERIALS := ["Facade", "Stone", "Brick", "Industrial", "Bazaar", "Apartment",
 	"Commercial", "Institution", "Utility", "Sacred", "CityHall", "PeriodFacade",
-	"LargeLime", "LargeStone", "LargeOchre", "LargeBrick", "FlatRoof", "TileRoof", "SlateRoof",
+	"LargeLime", "LargeStone", "LargeOchre", "LargeBrick", "PresidencyWall", "TheatreWall",
+	"BegovaPlaster", "AlipasinaWall", "MagribijaWall", "PaleMosqueStone", "CarevaPlaster", "FerhadijaStone", "SvrzoPlaster", "InatWall", "DespicWall", "MarkaleWall", "AcademyWall", "FlatRoof", "TileRoof", "SlateRoof",
 	"WeatheredRoof", "Shed", "Lead", "Copper"]
-const DECORATION := ["Paint", "Water", "Door", "ChurchDoor", "MosqueDoor", "ShopGlass", "HistoricGlass", "StainedGlass", "RoseGlass", "HallMedallion", "BazaarDisplay", "ArcadeDisplay", "ApotekaDisplay", "ApotekaSign"]
+const DECORATION := ["Paint", "Water", "Door", "ChurchDoor", "MosqueDoor", "ShopGlass", "HistoricGlass", "CivicGlass", "CivicLimestone", "StainedGlass", "RoseGlass", "HallMedallion", "BazaarDisplay", "ArcadeDisplay", "ApotekaDisplay", "ApotekaSign"]
 
 @export var start_in_menu := false
 
 @onready var player: CharacterBody3D = $Player
 var available: Dictionary = {}
 var loaded: Dictionary = {}
+const FAST_TRAVEL := [
+	["Sebilj", Vector3(145,49.5,-173)],
+	["Vijećnica", Vector3(335,51,-73)],
+	["Inat kuća", Vector3(373,46.6,-27)],
+	["Baščaršijska džamija", Vector3(149,49.52,-118)],
+	["Gazi Husrev-begova džamija", Vector3(-36,49.5,-122)],
+	["Katedrala Srca Isusova", Vector3(-321,56.4,-117)],
+	["Gradska tržnica", Vector3(-484,50,-70)],
+	["Vječna vatra", Vector3(-615,50.7,-83)],
+	["Predsjedništvo BiH", Vector3(-1256,48,-64)],
+	["Akademija likovnih umjetnosti", Vector3(-955,41.5,201)],
+	["Stadion Koševo", Vector3(-1607,71.7,-1844)],
+	["Stadion Grbavica", Vector3(-3448,30.59,1109)],
+]
+
 var destinations: Array
 var atmosphere: Atmosphere
 var street_lighting: StreetLighting
@@ -117,7 +135,9 @@ func _add_atmosphere() -> void:
 	add_child(street_lighting)
 
 func _add_civic_systems() -> void:
-	add_child(Civic.new())
+	var civic := Civic.new()
+	civic.atmosphere = atmosphere
+	add_child(civic)
 	add_child(Cemeteries.new())
 	var animals := StreetAnimals.new()
 	animals.player = player
@@ -183,6 +203,12 @@ func _add_hud() -> void:
 	menu.player = player
 	menu.hud = $Controls
 	menu.minimap = minimap
+	menu.travel_sites = FAST_TRAVEL
+	menu.travel_to = _fast_travel
+	menu.near_ticket_stop = _near_ticket_stop
+	menu.make_checkpoint = _checkpoint
+	menu.restore_checkpoint = _restore_checkpoint
+	menu.travel_stop = _fast_travel_stop
 	menu.hotbar = hotbar
 	menu.title_camera = camera
 	menu.start_in_menu = start_in_menu
@@ -204,9 +230,11 @@ func _apply_graphics(level: int) -> void:
 	show_ground_detail = preset.detail
 	camera_distance = preset.far
 	get_viewport().scaling_3d_scale = preset.resolution
-	var filter := $PixelFilter/WorldEffect.material as ShaderMaterial
-	filter.set_shader_parameter("target_height", preset.pixels)
-	filter.set_shader_parameter("strength", preset.pixel_strength)
+	get_viewport().msaa_3d = Viewport.MSAA_2X if level == 2 and not compatibility else Viewport.MSAA_DISABLED
+	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if level > 0 else Viewport.SCREEN_SPACE_AA_DISABLED
+	var forward_plus := RenderingServer.get_current_rendering_method() == "forward_plus"
+	atmosphere.environment.ssao_enabled = forward_plus and level > 0
+	atmosphere.environment.glow_enabled = level > 0
 	$EveningSun.shadow_enabled = preset.shadows
 	$EveningSun.directional_shadow_max_distance = preset.shadow_distance
 	street_lighting.set_active_limit(preset.lights)
@@ -231,6 +259,8 @@ func _process(delta: float) -> void:
 		activity = houses.prompt if houses.blocks_market() else market.market_prompt()
 	if activity.is_empty() and not houses.blocks_market():
 		activity = gear.prompt()
+	if _near_ticket_stop():
+		activity = "T  Tram tickets" if activity.is_empty() else activity + "   ·   T  Tickets"
 	context.set_action(activity)
 	context.set_aiming(gear.item == ToolSprites.GRAPPLE and not gear.indoor and not player.flying and player.tram_car < 0)
 	if not gear.message.is_empty():
@@ -306,7 +336,7 @@ func _reject_district(coord: Vector2i, reason: String) -> void:
 func _keep_player_on_loaded_ground(current: Vector2i) -> void:
 	if not failed_districts.has(current):
 		player.ground_available = true
-		if player.is_on_floor() and loaded.has(current):
+		if player.is_on_floor() and loaded.has(current) and houses.entered < 0:
 			last_safe_position = player.position
 			has_safe_position = true
 		return
@@ -358,6 +388,14 @@ func _create_district(coord: Vector2i) -> MeshInstance3D:
 	district.name = "District_" + tile
 	add_child(district)
 	street_lighting.add_district(district, coord)
+	var frontage := _district_mesh(FRONTAGE_PATH + tile + ".glb")
+	if frontage != null:
+		frontage.name = "StreetFronts"
+		district.add_child(frontage)
+	var architecture := _district_mesh(ARCHITECTURE_PATH + tile + ".glb")
+	if architecture != null:
+		architecture.name = "Architecture"
+		district.add_child(architecture)
 	var rows: Array = []
 	if available[coord]:
 		rows = JSON.parse_string(FileAccess.get_file_as_string(base + ".json"))
@@ -396,6 +434,7 @@ func _set_district_collidable(district: MeshInstance3D, enabled: bool) -> bool:
 	if district.has_meta("collision_enabled") == enabled:
 		return true
 	var overlay := district.get_node_or_null("OpenSpaces") as MeshInstance3D
+	var frontage := district.get_node_or_null("StreetFronts") as MeshInstance3D
 	if enabled:
 		if not _add_collision(district):
 			return false
@@ -403,13 +442,28 @@ func _set_district_collidable(district: MeshInstance3D, enabled: bool) -> bool:
 			district.remove_child(overlay)
 			overlay.queue_free()
 			push_warning("Skipping an invalid collision overlay in %s" % district.name)
+		if frontage != null:
+			_add_frontage_collision(frontage)
 		district.set_meta("collision_enabled", true)
 	else:
 		district.remove_meta("collision_enabled")
 		_remove_district_collision(district)
 		if overlay != null:
 			_remove_district_collision(overlay)
+		if frontage != null:
+			_remove_district_collision(frontage)
 	return true
+
+func _add_frontage_collision(frontage: MeshInstance3D) -> void:
+	var mesh := frontage.mesh as ArrayMesh
+	for surface in mesh.get_surface_count():
+		var material := mesh.surface_get_material(surface)
+		if material != null and material.resource_name == "FrontageDeck":
+			var faces := _collision_faces(mesh, surface)
+			if not faces.is_empty():
+				_attach_collider(frontage, "BuildingCollision", faces, 1 | Gear.BUILDING_LAYER, false)
+			return
+
 
 func _remove_district_collision(district: MeshInstance3D) -> void:
 	for label in ["WalkCollision", "BuildingCollision", "WaterQuery"]:
@@ -521,6 +575,131 @@ func _add_trees(district: MeshInstance3D, trees: Array) -> void:
 		species[form].append(tree)
 	for form in species.size():
 		Plants.trees(district, species[form], form)
+
+func _near_ticket_stop() -> bool:
+	return player.ground_available and not player.flying and player.tram_car < 0 and houses.entered < 0 		and player.tram.waiting_stop(player.global_position) >= 0
+
+
+func _checkpoint() -> Dictionary:
+	var location: Vector3 = last_safe_position
+	if houses.entered >= 0:
+		location = houses.exit_position
+	elif player.is_on_floor() and not player.flying and player.tram_car < 0:
+		location = player.global_position
+	return {"position": location, "yaw": player.rotation.y, "elapsed": atmosphere.elapsed,
+		"day": atmosphere.day_number}
+
+
+func _restore_checkpoint(config: ConfigFile, apply_inventory: Callable) -> bool:
+	var stored: Variant = config.get_value("world", "position", Vector3.INF)
+	if not stored is Vector3 or not stored.is_finite() or not available.has(_tile_at(stored)):
+		return false
+	var state: Dictionary = await _prepare_relocation(_tile_at(stored))
+	var landing := _stop_floor(stored, false) if loaded.has(_tile_at(stored)) else Vector3.INF
+	var restored: bool = landing != Vector3.INF and apply_inventory.call(config)
+	if restored:
+		_land_player(landing)
+		player.rotation.y = float(config.get_value("world", "yaw", 0.0))
+		player.get_node("Eyes").rotation.x = 0.0
+		atmosphere.day_number = maxi(1, int(config.get_value("world", "day", 1)))
+		atmosphere.elapsed = fposmod(float(config.get_value("world", "elapsed", 0.0)), atmosphere.CYCLE_LENGTH)
+		atmosphere._apply()
+		player.reset_physics_interpolation()
+	_finish_relocation(state)
+	return restored
+
+
+func _prepare_relocation(tile: Vector2i) -> Dictionary:
+	var tree := get_tree()
+	var state := {"paused": tree.paused, "player_physics": player.is_physics_processing()}
+	set_process(false)
+	player.set_physics_process(false)
+	tree.paused = false
+	_load_district(tile, true)
+	await tree.physics_frame
+	await tree.physics_frame
+	return state
+
+
+func _finish_relocation(state: Dictionary) -> void:
+	_update_districts(_tile_at(player.position))
+	get_tree().paused = state.paused
+	player.set_physics_process(state.player_physics)
+	set_process(true)
+
+
+func _land_player(landing: Vector3) -> void:
+	if houses.entered >= 0:
+		houses._leave()
+	if gear.is_deployed():
+		gear._release()
+	player.land_fast_travel(landing)
+	last_safe_position = landing
+	has_safe_position = true
+
+
+func _fast_travel_stop(site: Vector3) -> String:
+	var tram := $TramLine3
+	var index: int = tram.closest_stop_index(site)
+	return tram.stops[index].name if index >= 0 else ""
+
+
+func _fast_travel(site: Vector3, pay: Callable) -> Dictionary:
+	var tram := $TramLine3
+	var stop: int = tram.closest_stop_index(site)
+	if stop < 0 or not available.has(_tile_at(site)):
+		return {"error": "No tram service for this destination."}
+	var platform: Vector3 = tram.stops[stop].position
+	var tile := _tile_at(platform)
+	var state: Dictionary = await _prepare_relocation(tile)
+	var landing := _travel_landing(tram.stops[stop]) if loaded.has(tile) else Vector3.INF
+	var result := {"error": "No safe landing at this stop."}
+	if landing != Vector3.INF and not pay.call():
+		result.error = "Could not pay the fare."
+	elif landing != Vector3.INF:
+		_land_player(landing)
+		var ahead: Vector3 = tram.stop_view(stop, 11.0) + Vector3.UP * 1.55
+		var sight: Vector3 = ahead - player.get_node("Eyes").global_position
+		player.rotation.y = atan2(-sight.x, -sight.z)
+		player.get_node("Eyes").rotation.x = clampf(atan2(sight.y, Vector2(sight.x,sight.z).length()), -.4, .4)
+		player.reset_physics_interpolation()
+		tram.show_departure(stop)
+		result = {"stop": tram.stops[stop].name}
+	_finish_relocation(state)
+	return result
+
+
+func _travel_landing(stop: Dictionary) -> Vector3:
+	var shelter: Node3D = stop.shelter
+	var side: int = stop.side
+	# Start below the canopy and use the aisle on the open side of the bench.
+	for z in [0.0, -1.35, 1.35]:
+		var at := shelter.to_global(Vector3(-side * .33, 0, z))
+		var landing := _stop_floor(at)
+		if absf(landing.y - at.y) < .25:
+			return landing
+	# Try pavement past either end or behind the shelter, away from the rails.
+	for offset in [Vector3(0,0,-4.0), Vector3(0,0,4.0), Vector3(side*2.1,0,0),
+			Vector3(side*2.1,0,-3.4), Vector3(side*2.1,0,3.4), Vector3(side*3.4,0,0)]:
+		var landing := _stop_floor(shelter.to_global(offset))
+		if landing != Vector3.INF:
+			return landing
+	return Vector3.INF
+
+
+func _stop_floor(at: Vector3, exclude_buildings := true) -> Vector3:
+	var space := get_world_3d().direct_space_state
+	var ray := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 1.35, at - Vector3.UP * 2.25,
+		3, [player.get_rid()])
+	var hit := space.intersect_ray(ray)
+	var blocked_layers := 2 | (Gear.BUILDING_LAYER if exclude_buildings else 0)
+	if hit.is_empty() or (hit.collider.collision_layer & blocked_layers) != 0:
+		return Vector3.INF
+	if hit.normal.y < cos(player.floor_max_angle):
+		return Vector3.INF
+	var feet: Vector3 = hit.position + Vector3.UP * .12
+	return feet if player._can_fit_at(feet) else Vector3.INF
+
 
 func _update_location() -> void:
 	var nearest := ""

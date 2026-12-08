@@ -1,6 +1,6 @@
 extends Node3D
 
-const BIRD_FRAMES := preload("res://city/retro_textures/birds.png")
+const BIRD_FRAMES := preload("res://city/retro_textures/birds_painted.png")
 var random := RandomNumberGenerator.new()
 var next_flock := 0.0
 var flock: Array[Sprite3D] = []
@@ -50,9 +50,9 @@ func _start_flock() -> void:
 		var bird := Sprite3D.new()
 		bird.texture = BIRD_FRAMES
 		bird.hframes = 4
-		bird.pixel_size = random.randf_range(.039, .062)
+		bird.pixel_size = random.randf_range(.0078, .0124)
 		bird.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		bird.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		bird.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		bird.shaded = false
 		bird.flip_h = direction < 0.0
 		add_child(bird)

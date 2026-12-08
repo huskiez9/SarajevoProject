@@ -2,15 +2,18 @@
 
 [ext_resource type="Script" uid="uid://c1pi4ad7l56et" path="res://city/metric_city.gd" id="2"]
 [ext_resource type="Script" uid="uid://bes5t8mlhxw3q" path="res://city/walker.gd" id="3"]
-[ext_resource type="Shader" uid="uid://c6c2wv6u885gv" path="res://city/pixel_filter.gdshader" id="4"]
 [ext_resource type="Shader" uid="uid://c6dkfugn7ouip" path="res://city/retro_sky.gdshader" id="5"]
 [ext_resource type="Script" uid="uid://c26nv0sqy7jra" path="res://city/sky_birds.gd" id="6"]
 [ext_resource type="Script" uid="uid://b5wjscnkguv2k" path="res://city/tram_line.gd" id="7"]
-[ext_resource type="SystemFont" path="res://city/civic/street_font.tres" id="8"]
+[ext_resource type="SystemFont" uid="uid://8gx6mp5n6svs" path="res://city/civic/street_font.tres" id="8"]
+[ext_resource type="Shader" uid="uid://b405weg32lh0y" path="res://city/paint_grade.gdshader" id="9"]
 
 [sub_resource type="ShaderMaterial" id="SkyMaterial"]
 shader = ExtResource("5")
 shader_parameter/sun_direction = Vector3(-0.53, 0.68, -0.51)
+shader_parameter/night_amount = 0.0
+shader_parameter/low_fog = 0.0
+shader_parameter/overcast = 0.55
 
 [sub_resource type="Sky" id="Sky"]
 sky_material = SubResource("SkyMaterial")
@@ -22,20 +25,35 @@ background_mode = 2
 sky = SubResource("Sky")
 ambient_light_source = 3
 ambient_light_color = Color(0.73, 0.81, 0.9, 1)
-ambient_light_energy = 0.59
+ambient_light_energy = 0.51
+tonemap_mode = 2
+tonemap_exposure = 1.1
+tonemap_white = 6.0
+ssao_radius = 1.3
+ssao_intensity = 1.43
+ssao_detail = 0.43
+ssao_horizon = 0.12
+glow_levels/2 = 0.23
+glow_levels/3 = 0.55
+glow_levels/4 = 0.19
+glow_intensity = 0.63
+glow_bloom = 0.015
 fog_enabled = true
 fog_light_color = Color(0.61, 0.68, 0.72, 1)
 fog_density = 0.00049
 fog_sky_affect = 0.19
+adjustment_enabled = true
+adjustment_brightness = 0.98
+adjustment_contrast = 1.19
+adjustment_saturation = 0.83
 
 [sub_resource type="CapsuleShape3D" id="PersonCapsule"]
 radius = 0.31
 height = 1.78
 
-[sub_resource type="ShaderMaterial" id="PixelFilterMaterial"]
-shader = ExtResource("4")
-shader_parameter/target_height = 416.0
-shader_parameter/strength = 0.9
+[sub_resource type="ShaderMaterial" id="PaintGrade"]
+shader = ExtResource("9")
+shader_parameter/pixel_strength = 0.34
 
 [sub_resource type="Theme" id="HudTheme"]
 default_font = ExtResource("8")
@@ -77,10 +95,10 @@ current = true
 near = 0.06
 far = 4500.0
 
-[node name="PixelFilter" type="CanvasLayer" parent="." unique_id=1453816938]
+[node name="PaintGrade" type="CanvasLayer" parent="." unique_id=68986296]
 
-[node name="WorldEffect" type="ColorRect" parent="PixelFilter" unique_id=68563683]
-material = SubResource("PixelFilterMaterial")
+[node name="Grade" type="ColorRect" parent="PaintGrade" unique_id=728961737]
+material = SubResource("PaintGrade")
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0

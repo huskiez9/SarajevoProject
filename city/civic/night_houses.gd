@@ -10,6 +10,8 @@ const ItemSprites := preload("res://city/ui/item_sprites.gd")
 const CACHE_COUNT := 3
 const HOLD_TIME := 1.1
 const REACH := 2.35
+const MOSQUE := "Baščaršijska džamija"
+const MOSQUE_ENTRANCE := [149.0, 49.52, -116.6, PI]
 
 var player: CharacterBody3D
 var inventory: Inventory
@@ -50,7 +52,7 @@ func _ready() -> void:
 	sweep.shader = glow.shader
 	sweep.set_shader_parameter("vertical", true)
 	raised_ring.material = sweep
-	for row: Array in ENTRANCES.data:
+	for row: Array in ENTRANCES.data + [MOSQUE_ENTRANCE]:
 		var marker := Node3D.new()
 		marker.position = Vector3(row[0], row[1] + .11, row[2])
 		marker.rotation.y = row[3]
@@ -103,14 +105,20 @@ func _physics_process(delta: float) -> void:
 	if entered >= 0:
 		_update_inside(pressed)
 	else:
-		_update_street(down, delta)
+		_update_street(down, delta, pressed)
 
 
 func blocks_market() -> bool:
 	return entered >= 0 or active >= 0
 
 
+func _is_mosque(index: int) -> bool:
+	return index == ENTRANCES.data.size()
+
+
 func _eligible(index: int) -> bool:
+	if _is_mosque(index):
+		return atmosphere.is_night()
 	if not atmosphere.is_night() or posmod(index * 13 + int(atmosphere.day_number) * 7, 11) >= 4:
 		return false
 	for cache in CACHE_COUNT:
@@ -119,7 +127,7 @@ func _eligible(index: int) -> bool:
 	return false
 
 
-func _update_street(down: bool, delta: float) -> void:
+func _update_street(down: bool, delta: float, pressed := false) -> void:
 	if not atmosphere.is_night():
 		active = -1
 		held_time = 0.0
@@ -153,6 +161,11 @@ func _update_street(down: bool, delta: float) -> void:
 	active = nearest
 	prompt = ""
 	if active < 0:
+		return
+	if _is_mosque(active):
+		prompt = "E  Enter " + MOSQUE
+		if pressed:
+			_enter(active)
 		return
 	if gear.item != Sprites.LOCKPICK:
 		held_time = 0.0
@@ -192,7 +205,10 @@ func _enter(index: int) -> void:
 	room = Node3D.new()
 	room.position = Vector3(exit_position.x, 900.0, exit_position.z)
 	add_child(room)
-	_furnish(index)
+	if _is_mosque(index):
+		_furnish_mosque()
+	else:
+		_furnish(index)
 	player.position = room.position + Vector3(0, .08, 2.12)
 	player.rotation.y = 0.0
 	player.get_node("Eyes").rotation.x = 0.0
@@ -218,7 +234,7 @@ func _update_inside(pressed: bool) -> void:
 	var local := player.position - room.position
 	prompt = ""
 	if local.distance_squared_to(Vector3(0, .10, 2.77)) < 1.55 * 1.55:
-		prompt = "E  Leave house"
+		prompt = "E  Leave mosque" if _is_mosque(entered) else "E  Leave house"
 		if pressed:
 			_leave()
 		return
@@ -226,7 +242,8 @@ func _update_inside(pressed: bool) -> void:
 		prompt = "Morning has come · leave through the door"
 		return
 	var closest := -1
-	var best := 1.75 * 1.75
+	var reach := .80 if _is_mosque(entered) else 1.75
+	var best := reach * reach
 	for i in loot_points.size():
 		var distance := loot_points[i].distance_squared_to(local)
 		if distance < best and not inventory.claimed.has(_loot_id(entered, i)):
@@ -235,9 +252,9 @@ func _update_inside(pressed: bool) -> void:
 	if closest < 0:
 		return
 	var item := _item_name(entered, closest)
-	var money := 5 + posmod(entered * 7, 15) if closest == 1 else 0
+	var money := 5 + posmod(entered * 7, 15) if closest == 1 and not _is_mosque(entered) else 0
 	var label := item if money == 0 else "%d KM" % money
-	prompt = "E  Take %s" % label
+	prompt = ("E  Steal %s" if _is_mosque(entered) else "E  Take %s") % label
 	if not pressed:
 		return
 	if inventory.collect(_loot_id(entered, closest), item, money):
@@ -248,11 +265,76 @@ func _update_inside(pressed: bool) -> void:
 
 
 func _item_name(index: int, cache: int) -> String:
-	return "" if cache == 1 else HouseLoot.entry(index, cache)[0]
+	return "Shoes" if _is_mosque(index) else ("" if cache == 1 else HouseLoot.entry(index, cache)[0])
 
 
 func _loot_id(house: int, place: int) -> String:
-	return "%d:%d" % [house, place]
+	return "mosque:bascarsija:shoes:%d" % place if _is_mosque(house) else "%d:%d" % [house, place]
+
+
+func _furnish_mosque() -> void:
+	var stone := Art.paint("PaleMosqueStone")
+	var wood := Art.paint("DarkWood")
+	var trim := Art.paint("LedgeWood")
+	var carpet := StandardMaterial3D.new()
+	carpet.albedo_color = Color("#773b37")
+	var stripe := StandardMaterial3D.new()
+	stripe.albedo_color = Color("#c19b63")
+	_box(Vector3(0,-.12,-2.1), Vector3(10.0,.24,11.1), stone, true)
+	_box(Vector3(0,4.25,-2.1), Vector3(10.0,.20,11.1), wood, true)
+	for side in [-1,1]:
+		_box(Vector3(side*4.9,2.05,-2.1), Vector3(.22,4.1,11.1), stone, true)
+		_box(Vector3(side*4.76,.48,-2.1), Vector3(.07,.96,10.9), trim)
+		for z in [-6.2,-3.5,-.8]:
+			_box(Vector3(side*4.76,2.38,z), Vector3(.10,1.60,.88), wood)
+			_box(Vector3(side*4.69,2.38,z), Vector3(.05,1.43,.71), Art.paint("LanternGlass"))
+			for mullion in [-.21,0.0,.21]:
+				_box(Vector3(side*4.65,2.38,z+mullion), Vector3(.06,1.42,.032), trim)
+	_box(Vector3(0,2.05,-7.55), Vector3(9.9,4.1,.24), stone, true)
+	_box(Vector3(0,2.05,3.34), Vector3(9.9,4.1,.24), stone, true)
+	_box(Vector3(0,1.13,3.18), Vector3(1.28,2.26,.11), wood)
+	var niche := StandardMaterial3D.new()
+	niche.albedo_color = Color("#685845")
+	_box(Vector3(0,1.06,-7.38), Vector3(.95,1.97,.06), niche)
+	for side in [-1,1]:
+		_box(Vector3(side*.57,1.09,-7.26), Vector3(.18,2.10,.16), stone)
+	for segment in 11:
+		var angle := (segment + .5) * PI / 11.0
+		var block := BoxMesh.new()
+		block.size = Vector3(.18,.19,.17)
+		block.material = stone
+		var voussoir := _piece(room, block, Vector3(cos(angle)*.57,2.1+sin(angle)*.65,-7.26))
+		voussoir.rotation.z = angle - PI * .5
+		var inset := BoxMesh.new()
+		inset.size = Vector3(.10,maxf(.02,sin(angle)*.57),.055)
+		inset.material = niche
+		_piece(room, inset, Vector3(cos(angle)*.49,2.04+sin(angle)*.285,-7.36))
+	_box(Vector3(0,.055,-6.96), Vector3(1.23,.11,.49), stone)
+	for row in 6:
+		var z := -6.5 + row * 1.19
+		_box(Vector3(0,.02,z), Vector3(8.4,.04,1.16), carpet)
+		for x in [-4.02,4.02]:
+			_box(Vector3(x,.043,z), Vector3(.06,.008,1.10), stripe)
+		_box(Vector3(0,.043,z+.48), Vector3(8.10,.008,.036), stripe)
+	for y in [.19,.65,1.12]:
+		_box(Vector3(2.57,y,2.91), Vector3(2.84,.078,.60), trim)
+	for x in [1.18,3.96]:
+		_box(Vector3(x,.67,2.91), Vector3(.09,1.35,.60), wood, true)
+	for i in 3:
+		var x := 1.62 + i * .91
+		var shelf := Vector3(x,.69,2.91)
+		props.append(HouseLoot.build(room, shelf, ["Shoes", .42]))
+		props[i].visible = not inventory.claimed.has(_loot_id(entered, i))
+		loot_points.append(Vector3(x,.04,2.21))
+	for z in [1.0,-2.3,-5.65]:
+		_box(Vector3(0,3.41,z), Vector3(.024,1.48,.024), trim)
+		_box(Vector3(0,2.62,z), Vector3(.37,.26,.37), Art.paint("LanternGlass"))
+		var lamp := OmniLight3D.new()
+		lamp.position = Vector3(0,2.47,z)
+		lamp.light_color = Color("#ffd09a")
+		lamp.light_energy = 1.22
+		lamp.omni_range = 7.0
+		room.add_child(lamp)
 
 
 func _furnish(index: int) -> void:

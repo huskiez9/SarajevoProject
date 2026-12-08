@@ -9,6 +9,8 @@ const STARTING_CASH := 32
 const SLOT_COUNT := 3
 const Sprites := preload("res://city/ui/tool_sprites.gd")
 
+var saves_directory := "user://saves"
+var working_path := SAVE_PATH
 var cash := STARTING_CASH
 var items: Dictionary[String, int] = {}
 var slots := PackedStringArray(Sprites.START_TOOLS)
@@ -17,10 +19,16 @@ var claimed: Dictionary[String, bool] = {}
 
 func load_values() -> void:
 	var config := ConfigFile.new()
+	config.load(working_path)
+	_apply_values(config)
+
+
+func _apply_values(config: ConfigFile) -> void:
+	items.clear()
+	claimed.clear()
+	slots = PackedStringArray(Sprites.START_TOOLS)
 	for tool: String in Sprites.START_TOOLS:
 		items[tool] = 1
-	if config.load(SAVE_PATH) != OK:
-		return
 	var balance: Variant = config.get_value("inventory", "cash", STARTING_CASH)
 	if balance is int and balance >= 0:
 		cash = balance
@@ -62,6 +70,14 @@ func buy(item: String, price: int) -> Purchase:
 	return Purchase.BOUGHT
 
 
+func pay_fare(fare: int) -> bool:
+	if fare <= 0 or cash < fare or not _save(cash - fare, items, slots, claimed):
+		return false
+	cash -= fare
+	changed.emit()
+	return true
+
+
 func assign(item: String, slot: int) -> bool:
 	if not items.has(item) or slot < 0 or slot >= SLOT_COUNT:
 		return false
@@ -97,18 +113,76 @@ func collect(id: String, item: String, money: int) -> bool:
 	return true
 
 
+func list_saves() -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	if not DirAccess.dir_exists_absolute(saves_directory):
+		return entries
+	var files := DirAccess.get_files_at(saves_directory)
+	files.sort()
+	files.reverse()
+	for filename in files:
+		if not filename.begins_with("save-") or not filename.ends_with(".cfg"):
+			continue
+		var id := filename.get_basename().trim_prefix("save-")
+		if not id.is_valid_int():
+			continue
+		var config := read_save(int(id))
+		if config != null:
+			entries.append({"id": int(id), "time": str(config.get_value("world", "saved_at", ""))})
+	return entries
+
+
+func read_save(id: int) -> ConfigFile:
+	var config := ConfigFile.new()
+	if config.load(saves_directory.path_join("save-%09d.cfg" % id)) != OK:
+		return null
+	return config if config.has_section_key("world", "position") else null
+
+
+func add_save(world: Dictionary) -> bool:
+	var folder := ProjectSettings.globalize_path(saves_directory)
+	if DirAccess.make_dir_recursive_absolute(folder) != OK:
+		return false
+	var id := 1
+	for entry in list_saves():
+		id = maxi(id, entry.id + 1)
+	while FileAccess.file_exists(saves_directory.path_join("save-%09d.cfg" % id)):
+		id += 1
+	var config := _inventory_config(cash, items, slots, claimed)
+	for key: String in world:
+		config.set_value("world", key, world[key])
+	config.set_value("world", "saved_at", Time.get_datetime_string_from_system(false, true))
+	return _write_config(config, saves_directory.path_join("save-%09d.cfg" % id))
+
+
+func restore_save(config: ConfigFile) -> bool:
+	if not _write_config(config, working_path):
+		return false
+	_apply_values(config)
+	return true
+
+
 func _save(balance: int, contents: Dictionary, assigned: PackedStringArray, collected: Dictionary) -> bool:
+	return _write_config(_inventory_config(balance, contents, assigned, collected), working_path)
+
+
+func _inventory_config(balance: int, contents: Dictionary, assigned: PackedStringArray,
+		collected: Dictionary) -> ConfigFile:
 	var config := ConfigFile.new()
 	config.set_value("inventory", "cash", balance)
 	config.set_value("inventory", "items", contents)
 	config.set_value("inventory", "slots", assigned)
 	config.set_value("inventory", "starter_tools_initialized", true)
 	config.set_value("inventory", "claimed", collected)
-	var temporary := SAVE_PATH + ".tmp"
+	return config
+
+
+func _write_config(config: ConfigFile, path: String) -> bool:
+	var temporary := path + ".tmp"
 	var error := config.save(temporary)
 	if error == OK:
 		error = DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary),
-			ProjectSettings.globalize_path(SAVE_PATH))
+			ProjectSettings.globalize_path(path))
 	if error != OK:
 		push_warning("Inventory could not be saved: %s" % error_string(error))
 	return error == OK

@@ -1,8 +1,8 @@
 shader_type spatial;
-render_mode cull_disabled, specular_disabled;
+render_mode cull_disabled;
 
-uniform sampler2D water_tile : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
-uniform vec4 river_tint : source_color = vec4(0.59, 0.75, 0.70, 1.0);
+uniform sampler2D water_tile : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 river_tint : source_color = vec4(0.53, 0.61, 0.57, 1.0);
 uniform vec2 downstream = vec2(-0.7, 0.0);
 varying vec3 world;
 
@@ -34,8 +34,15 @@ void fragment() {
 	float ripples = water_noise(fine);
 	float ripple_detail = 1.0 - smoothstep(.18, .85, length(fwidth(fine)));
 	float viewing = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 3.0);
-	vec3 base = mix(vec3(.18, .34, .32), tile, .23) * river_tint.rgb;
-	ALBEDO = base * (.88 + broad_shading * .24 + (ripples - .5) * .24 * ripple_detail)
-			+ viewing * vec3(.024, .037, .039);
-	ROUGHNESS = .86;
+	vec3 base = mix(vec3(.095, .18, .17), tile, .13) * river_tint.rgb;
+	float wash = smoothstep(.24,.71,broad_shading);
+	float streak = smoothstep(.49,.80,ripples) * ripple_detail;
+	vec3 reflected_sky = vec3(.15,.21,.22);
+	ALBEDO = base * (.79 + wash*.40) + reflected_sky
+		* (viewing * .34 + streak * (.036 + viewing*.17));
+	float wave_slope = (water_noise(fine + vec2(0.0, .20)) - ripples) * .19 * ripple_detail;
+	vec3 across_view = (VIEW_MATRIX * vec4(across.x, 0.0, across.y, 0.0)).xyz;
+	NORMAL = normalize(NORMAL + across_view * wave_slope);
+	ROUGHNESS = .32 + ripples * .13;
+	SPECULAR = .43;
 }

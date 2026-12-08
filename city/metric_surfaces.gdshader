@@ -1,16 +1,15 @@
 shader_type spatial;
 
 global uniform float city_night;
+global uniform float city_low_fog;
 
-uniform sampler2D material_tile : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
-uniform sampler2D facade_panel : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
-uniform sampler2D upper_facade_panel : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
-uniform sampler2D detail_tile : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
+uniform sampler2D material_tile : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D detail_tile : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D region_map : filter_nearest, repeat_disable;
 uniform sampler2D ground_regions : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D stadium_wall : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
-uniform sampler2D stadium_cover : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
-uniform sampler2D timber_ochre : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
+uniform sampler2D stadium_wall : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D stadium_cover : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D timber_ochre : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D house_colors : filter_nearest, repeat_disable;
 uniform bool use_house_colors = false;
 uniform int surface_role = 0;
@@ -23,12 +22,22 @@ uniform float tile_size = 2.0;
 uniform int projection = 0;
 uniform vec3 material_color = vec3(1.0);
 uniform float material_glow = 0.0;
-uniform float window_density = 0.58;
 uniform int panel_style = 0;
 uniform bool period_facade = false;
 uniform int large_style_code = 0;
-uniform sampler2D carved_course : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
 uniform float roughness = 0.86;
+uniform float relief_strength = 0.0;
+uniform int civic_wall = 0;
+uniform bool civic_glazing = false;
+uniform bool hall_masonry = false;
+uniform sampler2D photo_surface : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float photo_strength = 0.0;
+uniform float photo_scale = 2.0;
+uniform float street_damp = 0.0;
+uniform bool shutter = false;
+uniform sampler2D historic_surfaces : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D facade_plots : filter_nearest, repeat_disable;
+uniform sampler2D lamp_spill : filter_linear, repeat_disable;
 
 varying vec3 world_position;
 varying vec3 world_normal;
@@ -94,6 +103,15 @@ vec3 aligned_texture(sampler2D image, vec3 position, vec3 axes, float scale) {
 		+ texture(image, position.xy / scale).rgb * weight.z;
 }
 
+float paint_strokes(vec2 p, float scale, float footprint) {
+	vec2 brush = vec2(p.x + p.y*.32, p.y - p.x*.16) * scale;
+	float irregularity = coarse_noise(brush*.55 + vec2(24.1,8.9));
+	float broad = coarse_noise(brush * vec2(1.2,5.4) + irregularity*.54);
+	float bristle = coarse_noise(brush * vec2(4.2,18.1));
+	float fade = 1.0-smoothstep(.024,.16,footprint * scale);
+	return (broad-.5)*fade*.78 + (bristle-.5)*fade*.22;
+}
+
 void vertex() {
 	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
@@ -104,13 +122,109 @@ float aperture(vec2 uv, vec2 center, vec2 radius) {
 	return smoothstep(0.0, .027, min(edge.x, edge.y));
 }
 
-vec3 lit_pane(vec2 uv, vec2 cell, float wall, float alpha) {
-	float selector = coarse_noise(cell * vec2(9.13, 16.4) + vec2(wall * 1.71, wall * 2.37));
-	float chosen = step(.68, selector);
-	float pane = aperture(uv, vec2(.50,.51), vec2(.163,.229));
-	float muntin = .48 + .52 * smoothstep(.019,.052,abs(uv.x-.5));
-	vec3 warmth = mix(vec3(1.00,.38,.10), vec3(.83,.73,.48), clamp((selector-.68)*2.75,0.0,1.0));
-	return warmth * chosen * pane * muntin * alpha * smoothstep(.16,.83,city_night) * 1.20;
+vec3 historic_finish(float cell, vec2 p, float world_scale) {
+	vec2 tile = vec2(mod(cell,3.0),floor(cell/3.0));
+	vec2 mapped = (tile*512.0+16.0+fract(p/world_scale)*480.0)/vec2(1536.0,1024.0);
+	float footprint = max(length(dFdx(p)),length(dFdy(p)));
+	float mip = clamp(log2(max(1.0,footprint*480.0/world_scale)),0.0,4.0);
+	return textureLod(historic_surfaces,mapped,mip).rgb;
+}
+
+float plaza_patch(vec2 p, vec2 center, vec2 extent, float angle) {
+	float c = cos(angle);
+	float s = sin(angle);
+	vec2 local = mat2(vec2(c,s),vec2(-s,c)) * (p-center);
+	return 1.0-smoothstep(.83,1.0,length(local/extent));
+}
+
+float plot_seed(vec2 plan, float wall_id) {
+	vec2 inward = -normalize(world_normal.xz + vec2(.00001));
+	vec2 ratio = vec2(10240.0,7680.0);
+	vec2 uv = (plan + inward * 1.75 + vec2(8000.0,3000.0)) / ratio;
+	float value = texture(facade_plots, uv).r;
+	if (value < .001) {
+		value = texture(facade_plots,uv + inward * 1.15 / ratio).r;
+	}
+	if (value < .001 || any(lessThan(uv,vec2(0.0))) || any(greaterThan(uv,vec2(1.0)))) {
+		value = coarse_noise(vec2(wall_id + 43.0,float(panel_style) * 21.0));
+	}
+	return value;
+}
+
+float facade_opening(vec2 p, vec2 radius, bool arched, float aa) {
+	float edge = min(radius.x - abs(p.x),radius.y - abs(p.y));
+	if (arched) {
+		float spring = radius.y - radius.x * .57;
+		vec2 cap = vec2(p.x, max(0.0,p.y-spring)/.57);
+		edge = min(edge,radius.x - length(cap));
+	}
+	return smoothstep(-aa,aa,edge);
+}
+
+vec3 facade_window(vec3 wall, vec2 cell, vec2 sample_pos, int design, float seed,
+		float coverage, bool ground, float aa, out vec3 warmth) {
+	vec2 p = sample_pos - .5;
+	bool arched = design == 2 || (design == 0 && ground);
+	bool shuttered = design == 1 && !ground;
+	bool ribbon = design == 3 && !ground;
+	bool shop = design == 4 && ground;
+	vec2 size = ribbon ? vec2(.297,.173) : (shop ? vec2(.316,.220) : vec2(.196,.258));
+	p.y -= ground ? .025 : .034;
+	float trim = facade_opening(p,size + vec2(.055,.046),arched,aa);
+	float gap = facade_opening(p,size + vec2(.018,.020),arched,aa);
+	float pane = facade_opening(p,size - vec2(.012,.017),arched,aa);
+	vec3 frame = mix(wall * vec3(1.29,1.24,1.14),vec3(.51,.47,.39),.34);
+	if (ribbon || shop) {
+		frame = mix(frame,vec3(.20,.25,.26),.51);
+	}
+	float selected = step(.70,coarse_noise(cell * vec2(11.92,7.31)+seed*251.0));
+	float mullion = 1.0-smoothstep(.012,.012+aa,abs(p.x));
+	float transom = 1.0-smoothstep(.009,.012+aa,abs(p.y-.067));
+	float division = max(mullion,transom * float(!ribbon));
+	float reflected = smoothstep(-.20,.18,p.y)
+		* (.72 + coarse_noise(p*vec2(13.0,6.0)+seed*19.0)*.28);
+	vec3 glass = mix(vec3(.040,.061,.068),vec3(.144,.207,.223),reflected);
+	vec3 room = mix(vec3(.78,.34,.10),vec3(.91,.58,.24),seed);
+	warmth = room * selected * smoothstep(.15,.82,city_night)
+		* pane * (1.0-division*.94) * coverage * 1.33;
+	vec3 wood = mix(vec3(.176,.108,.069),vec3(.175,.26,.26),seed);
+	vec3 inset = mix(glass,wood,division*.92);
+	float sill = aperture(sample_pos,vec2(.50,.5-size.y-.043),vec2(size.x+.08,.020));
+	vec3 finish = mix(wall,frame,trim*.89);
+	finish = mix(finish,frame*.30,gap);
+	finish = mix(finish,inset,pane);
+	finish = mix(finish,frame * 1.26,sill);
+	if (shuttered) {
+		float shutter_mask = facade_opening(vec2(abs(p.x)-.297,p.y),vec2(.071,.255),false,aa);
+		float slats = 1.0 - smoothstep(.0,.15,min(fract(p.y*26.0),1.0-fract(p.y*26.0)));
+		finish = mix(finish,wood * (.96-slats*.24), shutter_mask*.96);
+	}
+	return mix(wall,finish,coverage);
+}
+
+vec3 facade_mural(vec3 base, vec2 p, float variation) {
+	float silhouette = .38 + sin(p.x*8.4+variation*6.28)*.12 + sin(p.x*17.0)*.039;
+	float hills = smoothstep(silhouette-.017,silhouette+.017,p.y);
+	float skyline = smoothstep(.25,.78,p.y);
+	vec3 paint = mix(vec3(.39,.45,.37),vec3(.71,.62,.44),skyline);
+	paint = mix(paint,mix(vec3(.16,.31,.32),vec3(.39,.42,.24),variation),1.0-hills);
+	float sun = 1.0 - smoothstep(.079,.088,length((p-vec2(.72,.69))*vec2(1.43,1.0)));
+	paint = mix(paint,vec3(.77,.42,.24),sun*.90);
+	vec2 bounds = min(p,1.0-p);
+	float border = smoothstep(.012,.037,min(bounds.x,bounds.y));
+	float chips = smoothstep(.105,.36,coarse_noise(p*vec2(48.0,34.0)));
+	return mix(base,paint,border * chips * .76);
+}
+
+// Convert a height field into a view-space perturbation without mesh tangents.
+vec3 relief_normal(vec3 normal, vec3 position, float relief) {
+	vec3 dx = dFdx(position);
+	vec3 dy = dFdy(position);
+	vec3 rx = cross(dy, normal);
+	vec3 ry = cross(normal, dx);
+	float area = dot(dx, rx);
+	vec3 slope = (dFdx(relief) * rx + dFdy(relief) * ry) * sign(area);
+	return normalize(normal - slope / max(abs(area), 0.0000001));
 }
 
 void fragment() {
@@ -199,6 +313,30 @@ void fragment() {
 		base = mix(base, turf, meadow * sheltered * mix(.24, .82, hillside));
 		base = mix(base, region_texture(7.0, plan, footprint), hillside * outcrop * .53);
 	}
+	float photo_grain = 1.0;
+	if (photo_strength > 0.0) {
+		vec3 photo = aligned_texture(photo_surface, world_position, axes, photo_scale);
+		float value = dot(photo, vec3(.2126, .7152, .0722));
+		float original_value = max(.055, dot(base, vec3(.2126, .7152, .0722)));
+		photo_grain = mix(1.0, clamp(value / max(.24, original_value), .55, 1.55), photo_strength);
+		vec3 color_detail = clamp(photo / max(.08, value), vec3(.72), vec3(1.25));
+		base *= mix(vec3(1.0), color_detail, photo_strength * .30) * mix(1.0,photo_grain,.66);
+	}
+	if (axes.y > .72 && (surface_role == 1 || surface_role == 4 || surface_role == 5)) {
+		float old_town = max(
+			plaza_patch(plan,vec2(147.0,-171.5),vec2(17.4,23.2),.19),
+			plaza_patch(plan,vec2(-37.8,-133.3),vec2(14.0,9.4),-.28));
+		float cathedral = plaza_patch(plan,vec2(-324.0,-120.3),vec2(10.2,10.3),.20);
+		float hall = plaza_patch(plan,vec2(321.0,-67.1),vec2(28.5,5.9),.27);
+		float academy = plaza_patch(plan,vec2(-949.1,201.1),vec2(16.0,5.3),.04);
+		float plaza = max(max(cathedral,hall),academy);
+		if (old_town > .001 || plaza > .001) {
+			vec3 cut_setts = historic_finish(5.0,plan,1.32) * vec3(.77,.75,.69);
+			vec3 limestone = historic_finish(5.0,plan*mat2(vec2(.958,.287),vec2(-.287,.958)),2.61);
+			base = mix(base,cut_setts,old_town * .84);
+			base = mix(base,limestone,plaza*.85);
+		}
+	}
 	float stain = coarse_noise(world_position.xz*.12 + world_position.y * .14);
 	if (period_facade) {
 		float grade = max(UV.y, 0.0);
@@ -222,61 +360,55 @@ void fragment() {
 	vec3 window_light = vec3(0.0);
 	float wall_id = floor(dot(plan, normalize(world_normal.xz + vec2(.00001))) * .53 + .5);
 	int building_style = large_style_code;
-	if (panel_style != 0 && !stadium && building_style == 0) {
-		float story_height = panel_style == 3 ? 3.8 : (panel_style == 4 ? 2.72 : 3.05);
-		vec2 unit = vec2(UV.x / 3.5, UV.y / story_height);
-		vec2 window_uv = fract(unit);
-		window_uv.x = (window_uv.x - .5) * 1.20 + .5;
-		vec4 trim = texture(facade_panel, window_uv);
-		if (panel_style == 4 && UV.y > story_height) {
-			trim = texture(upper_facade_panel, window_uv);
-			float per_bay = coarse_noise(vec2(floor(unit.x) + floor(plan.x * .11), floor(plan.y * .09)));
-			trim.a *= mix(.24, .89, step(.38, per_bay));
+	if (!stadium && (panel_style > 0 || building_style > 0) && axes.y < .7) {
+		float pace = panel_style == 3 ? 3.8 : (panel_style == 4 ? 2.72 : 3.05);
+		if (building_style > 0) {
+			pace = building_style == 1 ? 3.45 : (building_style == 3 ? 3.12 : 3.84);
 		}
-		float shadows = 1.0 - smoothstep(.08,.70,UV.y);
-		vec3 weather = mix(vec3(1.08,.97,.90),vec3(.88,1.04,1.10),coarse_noise(world_position.xz*.042));
-		base *= (.91 + downspout * .16) * (1.0 - shadows*.17) * weather;
-		float row = floor(unit.y);
-		float bay = floor(unit.x);
-		float bay_pattern = coarse_noise(vec2(bay, row * 13.0 + float(panel_style) * 61.0));
-		float density = window_density - (row < 0.5 && panel_style == 1 ? .21 : 0.0);
-		float in_frame = step(0.0, window_uv.x) * step(window_uv.x, 1.0);
-		float present = period_facade ? step(.08, bay_pattern) : step(1.0 - density, bay_pattern);
-		float visual_weight = present * step(0.0, UV.y) * in_frame * .90;
-		base = mix(base, trim.rgb, trim.a * visual_weight);
-		window_light = lit_pane(window_uv, vec2(bay, row), wall_id, trim.a * visual_weight);
-		if (panel_style == 2) {
-			float band = smoothstep(.075,.11,fract(unit.y)) * (1.0-smoothstep(.12,.145,fract(unit.y)));
-			base *= 1.0 + band*.12;
+		vec2 unit = vec2(UV.x / 3.5, max(UV.y,0.0) / pace);
+		vec2 cell = floor(unit);
+		vec2 pos = fract(unit);
+		vec2 pixel_span = fwidth(unit);
+		float edge_aa = clamp(max(pixel_span.x,pixel_span.y)*.68,.003,.047);
+		float variant = plot_seed(plan,wall_id);
+		int design = min(4,int(floor(variant*5.0)));
+		bool ground = cell.y < .5;
+		float finish_choice = floor(fract(variant * 13.71 + .23)*6.0);
+		if (finish_choice < 5.0) {
+			vec2 wall_sample = wall_coord + vec2(variant*8.71,variant*2.33);
+			float facade_scale = mix(1.87,3.25,fract(variant*47.1));
+			vec3 plaster = historic_finish(finish_choice,wall_sample,facade_scale);
+			float damp_patch = 1.0-smoothstep(.12,1.33,max(UV.y,0.0));
+			vec3 footing = historic_finish(3.0,wall_sample,1.93);
+			base = mix(base,plaster,period_facade ? .23 : .49);
+			base = mix(base,footing,damp_patch*(design == 3 ? .70 : .31));
 		}
-	}
-	if (!stadium && building_style > 0) {
-		float level = max(UV.y, 0.0);
-		float pace = building_style == 1 ? 3.45 : (building_style == 3 ? 3.12 : 3.84);
-		vec2 bay_uv = vec2(UV.x / 3.5, level / pace);
-		float bay = floor(bay_uv.x);
-		float story = floor(bay_uv.y);
-		vec2 pos = fract(bay_uv);
-		vec3 tints[4] = vec3[4](vec3(1.15,1.09,.94),vec3(.91,1.02,1.10),
-			vec3(1.07,1.00,.89),vec3(1.17,.91,.86));
-		base *= tints[clamp(building_style-1, 0, 3)];
-		float plinth = 1.0 - smoothstep(.75, .88, level);
-		base *= 1.0 - .34 * plinth;
-		float divider = mod(bay + float(building_style), 4.0);
-		float bay_panel = step(.19, pos.x) * (1.0 - step(.81, pos.x));
-		float mural_zone = step(.26, pos.y) * (1.0 - step(.77, pos.y));
-		vec4 window = texture(facade_panel, pos);
-		if (divider < 1.0 && story > .0) {
-			vec3 stone = texture(carved_course, pos * vec2(1.0,.5)).rgb;
-			base = mix(base, stone, bay_panel * mural_zone * (building_style == 3 ? .49 : .24));
-		} else if ((story > .0 || divider > 1.0) && coarse_noise(vec2(bay, story * 11.0)) > .43) {
-			base = mix(base, window.rgb, window.a * .75);
-			window_light = lit_pane(pos, vec2(bay, story), wall_id, window.a * .83);
+		float bay_group = mod(cell.x + floor(variant*23.0),5.0);
+		float wall_theme = coarse_noise(vec2(wall_id,cell.x*.11 + variant*19.0));
+		vec3 lower_paint = mix(vec3(.66,.72,.71),vec3(.90,.77,.60),variant);
+		if (design == 1 || design == 4) {
+			lower_paint = mix(vec3(.57,.79,.76),vec3(.87,.64,.48),variant);
 		}
-		float course = 1.0 - smoothstep(.055, .13, abs(pos.y - .09));
-		float major_course = 1.0 - smoothstep(.09, .23, abs(level - 3.47));
-		vec3 carve = texture(carved_course, vec2(UV.x / 2.9, fract(level * .54))).rgb;
-		base = mix(base, carve, course * .30 + major_course * .57);
+		float ground_change = 1.0-smoothstep(pace-.18,pace+.10,max(UV.y,0.0));
+		base *= mix(vec3(1.0),lower_paint,ground_change*.71);
+		float seam = 1.0-smoothstep(.025,.105,abs(UV.y-pace));
+		base *= 1.0 + seam*.16;
+		base *= .91 + downspout*.14;
+		// The same vertical bay is retained on successive floors.
+		float coverage = 1.0;
+		if (ground) {
+			coverage = float((design == 4 && bay_group < 4.0)
+				|| (design != 4 && bay_group > 1.0 && bay_group < 4.0));
+		} else if (!period_facade && design != 2) {
+			coverage = float(bay_group != 0.0 || wall_theme > .55);
+		}
+		if (!period_facade && variant > .48 && variant < .73 && cell.y < 2.0
+				&& bay_group < 2.0 && coarse_noise(vec2(wall_id + floor((cell.x + floor(variant*23.0))/5.0),73.0)) > .66) {
+			vec2 mural_pos = vec2((bay_group+pos.x)*.5,(cell.y+pos.y)*.5);
+			base = facade_mural(base,(mural_pos-vec2(.03,.11))/vec2(.94,.80),variant);
+		} else if (UV.y >= 0.0) {
+			base = facade_window(base,cell,pos,design,variant,coverage,ground,edge_aa,window_light);
+		}
 	}
 
 	if (stadium && (surface_role == 2 || surface_role == 3)) {
@@ -288,7 +420,7 @@ void fragment() {
 	if (period_facade) {
 		float brightness = dot(base, vec3(.2126, .7152, .0722));
 		vec3 cool_stone = brightness * mix(vec3(.91,.94,.98), vec3(.90,.98,1.08), stain);
-		base = mix(base, cool_stone, .79) * .78;
+		base = mix(base, cool_stone, .55) * .87;
 	}
 	// Place string courses between the baked window rows on upper storeys.
 	if (surface_role == 2 && !stadium && (panel_style > 0 || building_style > 0) && UV.y > 11.0) {
@@ -310,7 +442,100 @@ void fragment() {
 		vec3 tier_tint = tier < 1.0 ? vec3(.90,.94,.98) : (tier < 2.0 ? vec3(1.08,1.06,1.00) : vec3(.97,1.00,1.04));
 		base *= mix(vec3(1.0), tier_tint * (1.0 + .23*molding - .20*shadow + pilaster*.13*design), upper);
 	}
+	float surface_rough = roughness;
+	float relief = 0.0;
+	if (relief_strength > 0.0 || civic_wall != 0) {
+		vec2 p = axes.y > .65 ? plan : wall_coord;
+		float pixel_span = max(length(dFdx(p)), length(dFdy(p)));
+		float grain = coarse_noise(p * 32.0);
+		float chips = coarse_noise(p * 8.0 + vec2(14.1, 2.7));
+		float patches = coarse_noise(p * 1.08 + vec2(9.3, 16.1));
+		float close_detail = 1.0 - smoothstep(.012, .047, pixel_span);
+		float mid_detail = 1.0 - smoothstep(.047, .18, pixel_span);
+		float mineral = (grain - .5) * close_detail + (chips - .5) * mid_detail;
+		float strength = civic_wall != 0 ? 1.0 : relief_strength;
+		base *= 1.0 + strength * (mineral * .17 + (patches - .5) * .12);
+		relief = strength * ((grain - .5) * .0025 * close_detail + (chips - .5) * .009 * mid_detail);
+		surface_rough = clamp(roughness + strength * (patches - .5) * .16, .22, .97);
+		if (civic_wall != 0) {
+			float height = UV.y;
+			float course_height = civic_wall == 1 ? .53 : .64;
+			float course = floor((height - .10) / course_height);
+			float column = UV.x / 1.41 + mod(course, 2.0) * .5;
+			vec2 cell = fract(vec2(column, (height - .10) / course_height));
+			vec2 edge = min(cell, 1.0 - cell);
+			float seams = 1.0 - smoothstep(.011, .031, min(edge.y, edge.x * 1.65));
+			float rustication = 1.0 - smoothstep(civic_wall == 1 ? 5.13 : 1.2,
+				civic_wall == 1 ? 5.48 : 1.45, height);
+			seams *= rustication * mid_detail;
+			vec3 stone = civic_wall == 1 ? vec3(.47,.38,.29) : vec3(.57,.55,.48);
+			vec3 upper = civic_wall == 1 ? vec3(.68,.49,.31) : vec3(.72,.69,.61);
+			float ashlar = coarse_noise(vec2(floor(column), course) + vec2(78.0, 15.0));
+			vec3 pigment = mix(upper, stone * (.93 + ashlar*.14), rustication);
+			float runoff = coarse_noise(p * vec2(2.2,.24));
+			float ground_damp = (1.0-smoothstep(.10,1.1,height)) * (.14 + runoff*.17);
+			base = pigment * (.88 + patches*.12 + mineral*.11 - seams*.24 - ground_damp) * mix(1.0, photo_grain, .38);
+			relief -= seams*.012;
+		}
+		if (hall_masonry) {
+			float course = floor(p.y / .29);
+			vec2 block = vec2(p.x / .74 + mod(course, 2.0) * .5, p.y / .29);
+			vec2 cell = fract(block);
+			vec2 edge = min(cell, 1.0 - cell);
+			float joints = (1.0 - smoothstep(.012, .043, min(edge.y, edge.x * 1.8))) * mid_detail;
+			float block_tone = coarse_noise(floor(block) + vec2(19.0, 6.0));
+			base *= .96 + block_tone*.08 - joints*.19;
+			relief -= joints*.006;
+		}
+		NORMAL = relief_normal(NORMAL, VERTEX, relief);
+	}
+	if (civic_glazing) {
+		vec2 pane = UV;
+		float aa = max(fwidth(pane.x), fwidth(pane.y));
+		float bars = max(1.0-smoothstep(.021,.021+aa,abs(pane.x-.5)),
+			1.0-smoothstep(.015,.015+aa,abs(pane.y-.54)));
+		vec3 glass = mix(vec3(.065,.093,.107),vec3(.16,.23,.25),
+			clamp((1.0-pane.y)*.57 + coarse_noise(pane*vec2(4.0,10.0))*.27,0.0,1.0));
+		base = mix(glass, vec3(.19,.104,.053), bars);
+		surface_rough = mix(.23,.66,bars);
+		SPECULAR = mix(.55,.32,bars);
+	}
+	if (street_damp > 0.0 && axes.y > .55) {
+		float drainage = coarse_noise(plan * vec2(.65, .42)) * .67
+			+ coarse_noise(plan * .086) * .33;
+		float moisture = smoothstep(.52 - city_low_fog*.24, .76, drainage) * street_damp;
+		base *= 1.0 - moisture*.24;
+		surface_rough = mix(surface_rough, .34, moisture);
+		SPECULAR = mix(.35, .52, moisture);
+	}
+	if (shutter && axes.y < .55) {
+		float rib = fract(world_position.y / .101);
+		float fade = 1.0 - smoothstep(.018, .063, fwidth(world_position.y));
+		float lip = smoothstep(.08,.27,rib) * (1.0-smoothstep(.35,.54,rib));
+		float groove = 1.0 - smoothstep(.015,.17,min(rib,1.0-rib));
+		base *= .74 + fade * (lip*.17 - groove*.23);
+	}
+	if (photo_strength > .0 || civic_wall != 0) {
+		vec2 paint_coords = axes.y > .65 ? plan : wall_coord;
+		float span = max(length(dFdx(paint_coords)),length(dFdy(paint_coords)));
+		float stroke = paint_strokes(paint_coords, axes.y > .65 ? 2.8 : 3.8, span);
+		float underpaint = coarse_noise(paint_coords*1.33+vec2(11.0,39.0));
+		float weather = coarse_noise(paint_coords*vec2(.73,.20));
+		vec3 glaze = mix(vec3(.87,.94,1.01),vec3(1.08,1.027,.93), underpaint);
+		base *= (1.0+stroke*.37+(weather-.5)*.115) * glaze;
+	}
 	ALBEDO = base;
-	EMISSION = base * material_glow + window_light;
-	ROUGHNESS = roughness;
+	vec3 spill_light = vec3(0.0);
+	if (city_night > .12) {
+		vec4 spill = texture(lamp_spill, (plan + vec2(15400.0,6400.0)) / vec2(19660.8,11059.2));
+		if (spill.r > .009) {
+			float light_ground = spill.g / spill.r * 256.0 - 24.0;
+			float height_delta = abs(world_position.y-light_ground);
+			float lamp_falloff = 1.0-smoothstep(2.4,10.5,height_delta);
+			float strength = spill.r * lamp_falloff * smoothstep(.12,.86,city_night);
+			spill_light = base * vec3(.93,.47,.21) * strength * mix(.32,.68,axes.y);
+		}
+	}
+	EMISSION = base * material_glow + window_light + spill_light;
+	ROUGHNESS = surface_rough;
 }

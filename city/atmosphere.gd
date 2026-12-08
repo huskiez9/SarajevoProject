@@ -61,24 +61,29 @@ func _apply() -> void:
 		(1.0 - smoothstep(NIGHT_LENGTH - TWILIGHT, NIGHT_LENGTH, since_dusk)))
 	var twilight := 4.0 * night_amount * (1.0 - night_amount)
 	var progress := clampf(elapsed / DAY_LENGTH, 0.0, 1.0)
-	var azimuth := lerpf(-1.02, .91, progress)
-	var elevation := .31 + sin(progress * PI) * .54
+	# A broad cloud bank passes over the city between morning and late afternoon.
+	var overcast := lerpf(.82, .59, sin(progress * PI)) + fog_amount * .23
+	var azimuth := lerpf(-1.19, .86, progress)
+	var elevation := .17 + sin(progress * PI) * .40
 	var daylight := Vector3(sin(azimuth) * cos(elevation), sin(elevation), -cos(azimuth) * cos(elevation))
 	var moonlight := Vector3(-.4, .63, .66).normalized()
 	var direction := daylight.slerp(moonlight, night_amount)
 	sun.basis = Basis.looking_at(-direction, Vector3.UP)
-	sun.light_color = Color("#fff1da").lerp(Color("#9bb9de"), night_amount).lerp(Color("#ffd09c"), twilight * .30)
-	sun.light_energy = lerpf(.88, .085, night_amount) * lerpf(1.0, .44, fog_amount)
+	sun.light_color = Color("#ffe7bb").lerp(Color("#9ab5d6"), night_amount).lerp(
+		Color("#ffb87a"), twilight * .53)
+	sun.light_energy = lerpf(lerpf(1.77, .98, overcast), .13, night_amount) * lerpf(1.0, .45, fog_amount)
 
-	environment.ambient_light_color = Color("#cad4e1").lerp(Color("#849ac4"), night_amount)
-	environment.ambient_light_energy = lerpf(.63, .27, night_amount)
-	environment.fog_density = lerpf(.00049 + night_amount * .00022, .043, fog_amount)
-	environment.fog_light_color = Color("#9baeb6").lerp(Color("#26374f"), night_amount).lerp(
+	environment.ambient_light_color = Color("#a5b8bd").lerp(Color("#758eab"), night_amount)
+	environment.ambient_light_energy = lerpf(.50, .29, night_amount)
+	environment.adjustment_saturation = lerpf(.87, .94, night_amount) + twilight*.055
+	environment.fog_density = lerpf(.00114 + night_amount * .00042 + overcast * .00023, .043, fog_amount)
+	environment.fog_light_color = Color("#9eaaac").lerp(Color("#293e52"), night_amount).lerp(
 		Color("#a3b3ad").lerp(Color("#4c6071"), night_amount), fog_amount)
-	environment.fog_sky_affect = lerpf(.38, .96, fog_amount)
+	environment.fog_sky_affect = lerpf(.27, .96, fog_amount)
 	environment.fog_height = lerpf(185.0, 112.0, fog_amount)
 	environment.fog_height_density = .004 * fog_amount
 	sky_material.set_shader_parameter("sun_direction", direction)
+	sky_material.set_shader_parameter("overcast", overcast)
 	sky_material.set_shader_parameter("night_amount", night_amount)
 	sky_material.set_shader_parameter("low_fog", fog_amount)
 	RenderingServer.global_shader_parameter_set("city_night", night_amount)

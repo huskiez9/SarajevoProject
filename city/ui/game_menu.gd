@@ -9,12 +9,18 @@ const ContextHud := preload("res://city/ui/context_hud.gd")
 const Market := preload("res://city/civic/market.gd")
 const NightHouses := preload("res://city/civic/night_houses.gd")
 const Minimap := preload("res://city/civic/minimap.gd")
-const FONT := preload("res://city/civic/street_font.tres")
-const PAPER := Color("#f2e4cb")
-const GOLD := Color("#c7a878")
-const FRAME := Color("#312821")
+const TramTransition := preload("res://city/ui/tram_transition.gd")
+const MenuSebilj := preload("res://city/ui/menu_sebilj.gd")
+const MenuArt := preload("res://city/ui/menu_art.gd")
+const PAPER := MenuArt.PAPER
+const SIGNAL := MenuArt.BRASS
+const FRAME := MenuArt.INK
+const FARE := 5
+const TITLE_FOCUS := Vector3(-173, 79, -102)
+const TITLE_ORBIT_RADIUS := 780.0
+const TITLE_ORBIT_SPEED := TAU / 105.0
 
-enum Screen { PLAY, TITLE, PAUSE, SETTINGS, MAP, INVENTORY, SHOP }
+enum Screen { PLAY, TITLE, PAUSE, SETTINGS, MAP, INVENTORY, SHOP, TICKETS, SAVES }
 
 var player: CharacterBody3D
 var atmosphere: Node
@@ -22,6 +28,7 @@ var hud: CanvasLayer
 var minimap: Minimap
 var hotbar: Control
 var title_camera: Camera3D
+var title_angle := -.70
 var start_in_menu := false
 
 var screen: Screen = Screen.PLAY
@@ -34,10 +41,27 @@ var context: ContextHud
 var inventory_panel: InventoryPanel
 var shop_stall := -1
 var attribution: Label
-var shade: TextureRect
+var shade: Control
+var menu_sebilj: MenuSebilj
 var panel_layout: MarginContainer
 var card: PanelContainer
 var content: VBoxContainer
+var travel_sites: Array
+var near_ticket_stop: Callable
+var make_checkpoint: Callable
+var restore_checkpoint: Callable
+var saves_return: Screen = Screen.TITLE
+var save_status := ""
+var travel_to: Callable
+var travel_stop: Callable
+var transition: TramTransition
+var travel_fare: Label
+var travel_panel: PanelContainer
+var travel_status: Label
+var traveling := false
+var wipe: Control
+var wipe_progress := 0.0
+var wipe_backwards := false
 
 
 func _ready() -> void:
@@ -46,24 +70,58 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	inventory.changed.connect(_update_hotbar)
 	attribution = hud.get_node("Attribution")
+	var title_environment := atmosphere.environment.duplicate() as Environment
+	title_environment.fog_density = .00044
+	title_environment.fog_sky_affect = .14
+	title_camera.environment = title_environment
 	_build_frame()
+	_build_travel_panel()
+	transition = TramTransition.new()
+	add_child(transition)
+	transition.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	wipe = Control.new()
+	wipe.draw.connect(_draw_menu_wipe)
+	wipe.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(wipe)
+	wipe.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	wipe.hide()
 	get_viewport().size_changed.connect(_apply_hud_sizes)
 	_show_screen(Screen.TITLE if start_in_menu else Screen.PLAY)
+
+
+func _process(delta: float) -> void:
+	if title_camera.current:
+		title_angle = fposmod(title_angle + delta * TITLE_ORBIT_SPEED, TAU)
+		_pose_title_camera()
+
+
+func _pose_title_camera() -> void:
+	var orbit := Vector3(cos(title_angle), 0.0, sin(title_angle))
+	title_camera.position = TITLE_FOCUS + orbit * TITLE_ORBIT_RADIUS + Vector3.UP * 365.0
+	var tangent := orbit.cross(Vector3.UP)
+	title_camera.look_at(TITLE_FOCUS - tangent * 134.0)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
+	if traveling or wipe.visible:
+		get_viewport().set_input_as_handled()
+		return
 	var key: Key = event.keycode if event.keycode != 0 else event.physical_keycode
 	if key == KEY_M and screen in [Screen.PLAY, Screen.MAP]:
-		_show_screen(Screen.MAP if screen == Screen.PLAY else Screen.PLAY)
+		_navigate(Screen.MAP if screen == Screen.PLAY else Screen.PLAY)
+	elif key == KEY_T and screen == Screen.PLAY and near_ticket_stop.call():
+		_navigate(Screen.TICKETS)
+	elif key == KEY_T and screen == Screen.TICKETS:
+		_navigate(Screen.PLAY)
 	elif key == KEY_I and screen in [Screen.PLAY, Screen.SHOP, Screen.INVENTORY]:
-		_show_screen(Screen.PLAY if screen == Screen.INVENTORY else Screen.INVENTORY)
+		_navigate(Screen.PLAY if screen == Screen.INVENTORY else Screen.INVENTORY)
 	elif key == KEY_E and screen == Screen.PLAY and market.active >= 0 and not houses.blocks_market():
 		shop_stall = market.active
-		_show_screen(Screen.SHOP)
+		_navigate(Screen.SHOP)
 	elif key == KEY_E and screen == Screen.SHOP:
-		_show_screen(Screen.PLAY)
+		_navigate(Screen.PLAY)
 	elif key >= KEY_1 and key <= KEY_3 and screen in [Screen.SHOP, Screen.INVENTORY]:
 		if screen == Screen.SHOP:
 			inventory_panel.buy_product(key - KEY_1)
@@ -72,11 +130,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif key == KEY_ESCAPE:
 		match screen:
 			Screen.PLAY:
-				_show_screen(Screen.PAUSE)
-			Screen.MAP, Screen.PAUSE, Screen.SHOP, Screen.INVENTORY:
-				_show_screen(Screen.PLAY)
+				_navigate(Screen.PAUSE)
+			Screen.MAP, Screen.PAUSE, Screen.SHOP, Screen.INVENTORY, Screen.TICKETS:
+				_navigate(Screen.PLAY)
 			Screen.SETTINGS:
-				_show_screen(settings_return)
+				_navigate(settings_return)
+			Screen.SAVES:
+				_navigate(saves_return)
 			_:
 				return
 	else:
@@ -84,10 +144,56 @@ func _unhandled_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+func _navigate(next: Screen) -> void:
+	if wipe.visible or traveling or next == screen:
+		return
+	if screen == Screen.PLAY:
+		get_tree().paused = true
+	var backwards := next in [Screen.PLAY, Screen.TITLE, Screen.PAUSE] and screen != Screen.PLAY
+	_wipe_to(_show_screen.bind(next), backwards)
+
+
+func _wipe_to(swap: Callable, backwards: bool) -> void:
+	wipe_backwards = backwards
+	wipe.show()
+	_set_wipe_progress(0.0)
+	var motion := wipe.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	motion.tween_method(_set_wipe_progress, 0.0, .5, .14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	motion.tween_callback(swap)
+	motion.tween_method(_set_wipe_progress, .5, 1.0, .22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	motion.tween_callback(wipe.hide)
+
+
+func _set_wipe_progress(progress: float) -> void:
+	wipe_progress = progress
+	wipe.queue_redraw()
+
+
+func _draw_menu_wipe() -> void:
+	var w := wipe.size.x
+	var h := wipe.size.y
+	var skew := h*.16
+	var span := w+skew+56.0
+	var progress := 1.0-wipe_progress if wipe_backwards else wipe_progress
+	var left := lerpf(-span-skew-20.0,w+skew+20.0,progress)
+	var right := left+span
+	wipe.draw_colored_polygon(PackedVector2Array([
+		Vector2(left+skew*.5,0), Vector2(right+skew*.5,0),
+		Vector2(right-skew*.5,h), Vector2(left-skew*.5,h)
+	]), MenuArt.INK)
+	var lead := left if wipe_backwards else right
+	var trail := -1.0 if wipe_backwards else 1.0
+	var upper := Vector2(lead+skew*.5,0)
+	var lower := Vector2(lead-skew*.5,h)
+	wipe.draw_line(upper,lower,MenuArt.ORANGE,maxf(9.0,h*.025),true)
+	wipe.draw_line(upper+Vector2(trail*24,0),lower+Vector2(trail*24,0),
+		MenuArt.ICE_BLUE,maxf(3.0,h*.007),true)
+
+
 func _show_screen(next: Screen) -> void:
-	var entering_city := screen == Screen.TITLE and next == Screen.PLAY
+	var entering_city := title_camera.current and next == Screen.PLAY
 	screen = next
-	var title_view := screen == Screen.TITLE or (screen == Screen.SETTINGS and settings_return == Screen.TITLE)
+	var title_view := screen == Screen.TITLE or (screen == Screen.SETTINGS and settings_return == Screen.TITLE) 		or (screen == Screen.SAVES and saves_return == Screen.TITLE)
 	atmosphere.running = not title_view
 	var expanded := screen == Screen.MAP
 	var playing := screen == Screen.PLAY
@@ -96,11 +202,13 @@ func _show_screen(next: Screen) -> void:
 	hotbar.queue_redraw()
 	var in_settings := screen == Screen.SETTINGS
 	var showing_items := screen in [Screen.INVENTORY, Screen.SHOP]
-	var showing_menu := screen in [Screen.TITLE, Screen.PAUSE, Screen.SETTINGS] or showing_items
-	get_tree().paused = expanded or showing_items or screen == Screen.PAUSE or (in_settings and not title_view)
+	var tickets := screen == Screen.TICKETS
+	var showing_menu := screen in [Screen.TITLE, Screen.PAUSE, Screen.SETTINGS, Screen.SAVES] or showing_items
+	get_tree().paused = expanded or tickets or showing_items or screen in [Screen.PAUSE, Screen.SAVES] or (in_settings and not title_view)
 	player.set_physics_process(not title_view)
 	player.set_process_unhandled_input(not title_view)
 	if title_view:
+		_pose_title_camera()
 		title_camera.make_current()
 	else:
 		player.get_node("Eyes").make_current()
@@ -112,10 +220,19 @@ func _show_screen(next: Screen) -> void:
 	if entering_city:
 		context.show_notice("I  Inventory     M  Map     Esc  Pause", 5.0)
 	minimap.set_expanded(expanded)
-	shade.visible = showing_menu
-	shade.modulate.a = .32 if in_settings else (0.65 if showing_items else 1.0)
-	card.size_flags_horizontal = Control.SIZE_SHRINK_CENTER if showing_items else Control.SIZE_SHRINK_BEGIN
-	card.add_theme_stylebox_override("panel", _settings_card() if in_settings or showing_items else StyleBoxEmpty.new())
+	travel_panel.visible = tickets
+	if tickets:
+		travel_status.text = ""
+		travel_fare.text = "%d KM per ride   ·   %d KM available" % [FARE, inventory.cash]
+	shade.visible = showing_menu or tickets
+	var pause := screen == Screen.PAUSE
+	menu_sebilj.anchor_left = .04 if pause else (.69 if showing_items or tickets else .60)
+	menu_sebilj.anchor_right = .47 if pause else .985
+	menu_sebilj.modulate.a = .58 if pause else 1.0
+	menu_sebilj.visible = shade.visible and screen != Screen.TITLE
+	shade.queue_redraw()
+	card.size_flags_horizontal = Control.SIZE_FILL if showing_items else Control.SIZE_SHRINK_BEGIN
+	card.add_theme_stylebox_override("panel", _settings_card() if in_settings or showing_items or screen == Screen.SAVES else StyleBoxEmpty.new())
 	panel_layout.visible = showing_menu
 	inventory_panel = null
 	if showing_menu:
@@ -127,6 +244,12 @@ func _apply_hud_sizes() -> void:
 	var hud_scale := settings.hud_scale
 	var viewport_size := get_viewport_rect().size
 	minimap.set_map_scale(settings.map_scale)
+	theme.default_font_size = _text_size(16)
+	var inset := Vector2(maxf(18.0,viewport_size.x*.075), maxf(18.0,viewport_size.y*.09))
+	travel_panel.offset_left = inset.x
+	travel_panel.offset_right = -maxf(inset.x, viewport_size.x*.38)
+	travel_panel.offset_top = inset.y
+	travel_panel.offset_bottom = -inset.y
 	context.set_layout(hud_scale, screen == Screen.SETTINGS)
 	var credit_font := attribution.get_theme_font("font")
 	var credit_width := credit_font.get_string_size(attribution.text, HORIZONTAL_ALIGNMENT_LEFT,
@@ -141,10 +264,10 @@ func _apply_hud_sizes() -> void:
 	hotbar.pivot_offset = Vector2(74, 45)
 	hotbar.offset_top = -45.0 - 35.0 * hud_scale
 	hotbar.offset_bottom = -35.0 * hud_scale
-	var centered := screen in [Screen.SHOP, Screen.INVENTORY]
-	panel_layout.add_theme_constant_override("margin_left",
-		18 if centered else roundi(clampf(viewport_size.x * .085, 18, 138)))
-	panel_layout.add_theme_constant_override("margin_right", 18)
+	panel_layout.add_theme_constant_override("margin_left", roundi(clampf(viewport_size.x * .075, 18, 138)))
+	var item_screen := screen in [Screen.INVENTORY, Screen.SHOP]
+	panel_layout.add_theme_constant_override("margin_right",
+		roundi(clampf(viewport_size.x * .32, 18, maxf(18,viewport_size.x-490))) if item_screen else 18)
 
 
 func _update_hotbar() -> void:
@@ -152,20 +275,93 @@ func _update_hotbar() -> void:
 	hotbar.visible = screen == Screen.SETTINGS or (screen == Screen.PLAY and assigned)
 
 
+func _build_travel_panel() -> void:
+	travel_panel = PanelContainer.new()
+	travel_panel.add_theme_stylebox_override("panel", _settings_card())
+	add_child(travel_panel)
+	travel_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var layout := VBoxContainer.new()
+	travel_panel.add_child(layout)
+	var title := Label.new()
+	title.text = "Tram Line 3"
+	title.add_theme_font_override("font", MenuArt.display_font())
+	title.add_theme_font_size_override("font_size", 22)
+	layout.add_child(title)
+	travel_fare = Label.new()
+	travel_fare.add_theme_font_size_override("font_size", _text_size(14))
+	layout.add_child(travel_fare)
+	var scroll_list := ScrollContainer.new()
+	scroll_list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(scroll_list)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_list.add_child(rows)
+	for site: Array in travel_sites:
+		var button := Button.new()
+		button.text = site[0]
+		var stop: String = travel_stop.call(site[1])
+		button.tooltip_text = "%s via %s" % [site[0], stop]
+		button.mouse_entered.connect(_preview_stop.bind(stop))
+		button.focus_entered.connect(_preview_stop.bind(stop))
+		button.custom_minimum_size.y = 42.0
+		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.pressed.connect(_travel.bind(site))
+		rows.add_child(button)
+	travel_status = Label.new()
+	travel_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	layout.add_child(travel_status)
+	var close := Button.new()
+	close.text = "Back to street"
+	close.pressed.connect(func() -> void: _navigate(Screen.PLAY))
+	layout.add_child(close)
+
+
+func _preview_stop(stop: String) -> void:
+	if not traveling:
+		travel_status.text = "Alight at " + stop
+
+
+func _travel(site: Array) -> void:
+	if traveling or wipe.visible or screen != Screen.TICKETS:
+		return
+	if inventory.cash < FARE:
+		travel_status.text = "You need %d more KM." % (FARE - inventory.cash)
+		return
+	traveling = true
+	transition.begin(site[0], travel_stop.call(site[1]))
+	var minimum_screen_time := get_tree().create_timer(1.45)
+	await get_tree().create_timer(.17).timeout
+	var result: Dictionary = await travel_to.call(site[1], inventory.pay_fare.bind(FARE))
+	if minimum_screen_time.time_left > 0.0:
+		await minimum_screen_time.timeout
+	if result.has("stop"):
+		_show_screen(Screen.PLAY)
+		context.show_notice("%s · %s · −%d KM" % [result.stop, site[0], FARE], 4.0)
+	else:
+		travel_status.text = result.error
+	var reveal := transition.create_tween()
+	reveal.tween_property(transition, "modulate:a", 0.0, .28)
+	await reveal.finished
+	transition.hide()
+	traveling = false
+
+
 func _build_frame() -> void:
-	shade = TextureRect.new()
-	var gradient := Gradient.new()
-	gradient.offsets = PackedFloat32Array([0.0, .49, 1.0])
-	gradient.colors = PackedColorArray([Color("#171313"), Color("#251c198a"), Color("#32252520")])
-	var texture := GradientTexture2D.new()
-	texture.gradient = gradient
-	texture.fill_from = Vector2(0, .5)
-	texture.fill_to = Vector2(1, .5)
-	shade.texture = texture
-	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade = Control.new()
+	shade.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	shade.draw.connect(_draw_menu_backdrop)
+	shade.resized.connect(shade.queue_redraw)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	menu_sebilj = MenuSebilj.new()
+	add_child(menu_sebilj)
+	menu_sebilj.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_sebilj.anchor_top = .10
+	menu_sebilj.anchor_bottom = .90
 
 	panel_layout = MarginContainer.new()
 	panel_layout.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -180,10 +376,46 @@ func _build_frame() -> void:
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	alignment.add_child(card)
 	content = VBoxContainer.new()
-	content.add_theme_constant_override("separation", 10)
+	content.add_theme_constant_override("separation", 12)
 	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(content)
 	theme = _menu_theme()
+
+
+func _draw_menu_backdrop() -> void:
+	var w := shade.size.x
+	var h := shade.size.y
+	var seam := maxf(w*.48, 420.0)
+	if screen == Screen.TITLE:
+		shade.draw_rect(Rect2(Vector2.ZERO, shade.size), Color(MenuArt.INK, .11))
+		shade.draw_colored_polygon(PackedVector2Array([
+			Vector2.ZERO, Vector2(seam+h*.19,0), Vector2(seam-h*.11,h), Vector2(0,h)
+		]), Color(MenuArt.INK, .96))
+		shade.draw_colored_polygon(PackedVector2Array([
+			Vector2(seam+h*.19,0),Vector2(seam+h*.19+9,0),
+			Vector2(seam-h*.11+9,h),Vector2(seam-h*.11,h)
+		]), MenuArt.ORANGE)
+		return
+	if screen == Screen.PAUSE:
+		var top := Vector2(seam+h*.19,0)
+		var bottom := Vector2(seam-h*.11,h)
+		shade.draw_colored_polygon(PackedVector2Array([
+			Vector2.ZERO, top, bottom, Vector2(0,h)
+		]), MenuArt.INK.lerp(MenuArt.PANEL,.33))
+		shade.draw_line(top,bottom,MenuArt.ORANGE,maxf(2.0,h*.007),true)
+		shade.draw_line(Vector2(w*.06,h*.71),Vector2(w*.46,h*.42),
+			Color(MenuArt.ICE_BLUE,.44),maxf(2.0,h*.006),true)
+		shade.draw_line(Vector2(w*.11,h*.78),Vector2(w*.46,h*.52),
+			Color(MenuArt.ORANGE,.49),maxf(2.0,h*.009),true)
+		return
+	shade.draw_rect(Rect2(Vector2.ZERO, shade.size), MenuArt.INK)
+	shade.draw_colored_polygon(PackedVector2Array([
+		Vector2(seam+h*.19,0), Vector2(w,0), Vector2(w,h), Vector2(seam-h*.11,h)
+	]), MenuArt.PANEL)
+	shade.draw_line(Vector2(w*.60,h*.71), Vector2(w*.96,h*.42),
+		MenuArt.ICE_BLUE, maxf(2.0,h*.008), true)
+	shade.draw_line(Vector2(w*.67,h*.77), Vector2(w*.98,h*.52),
+		MenuArt.ORANGE, maxf(2.0,h*.013), true)
 
 
 func _build_screen() -> void:
@@ -191,13 +423,30 @@ func _build_screen() -> void:
 		content.remove_child(child)
 		child.queue_free()
 	if screen == Screen.TITLE:
-		_heading("Sarajevo", 70)
-		_button("Explore Sarajevo", func() -> void: _show_screen(Screen.PLAY)).grab_focus()
+		var masthead := HBoxContainer.new()
+		masthead.add_theme_constant_override("separation", 14)
+		content.add_child(masthead)
+		var logo := TextureRect.new()
+		logo.texture = preload("res://city/ui/bandit_emblem.png")
+		logo.custom_minimum_size = Vector2(98, 98)
+		logo.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		masthead.add_child(logo)
+		var title: String = ProjectSettings.get_setting("application/config/name")
+		var wordmark := _heading(title, 45, masthead)
+		wordmark.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wordmark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		wordmark.custom_minimum_size.x = clampf(get_viewport_rect().size.x * .40, 166.0, 446.0)
+		_button("Explore Sarajevo", func() -> void: _navigate(Screen.PLAY)).grab_focus()
+		_button("Load save", _open_saves)
 		_button("Settings", func() -> void: _open_settings(Screen.TITLE))
 		_button("Quit game", func() -> void: get_tree().quit())
 	elif screen == Screen.PAUSE:
 		_heading("Paused", 55)
-		_button("Resume", func() -> void: _show_screen(Screen.PLAY)).grab_focus()
+		_button("Resume", func() -> void: _navigate(Screen.PLAY)).grab_focus()
+		_button("Save or load", _open_saves)
 		_button("Settings", func() -> void: _open_settings(Screen.PAUSE))
 		if start_in_menu:
 			_button("Main menu", _return_to_title)
@@ -205,29 +454,104 @@ func _build_screen() -> void:
 		keys.text = "WASD Walk   Shift Run   Space Jump / Swim\n/ Flight   Q / E Down / Up\nI Inventory   M Map\n1–3 Tools   Click Use"
 		keys.add_theme_font_size_override("font_size", 11)
 		content.add_child(keys)
+	elif screen == Screen.SAVES:
+		_build_save_list()
 	elif screen == Screen.SETTINGS:
 		_heading("Display settings", 44)
 		_slider("HUD size", settings.hud_scale, HudSettings.HUD_MIN, HudSettings.HUD_MAX, _set_hud_scale)
 		_slider("Minimap size", settings.map_scale, HudSettings.MAP_MIN, HudSettings.MAP_MAX, _set_map_scale)
+		_slider("Menu text size", settings.menu_text_scale, HudSettings.TEXT_MIN, HudSettings.TEXT_MAX, _set_menu_text_scale)
 		_graphics_options()
 		_button("Reset sizes", _reset_sizes)
-		_button("Back", func() -> void: _show_screen(settings_return)).grab_focus()
+		_button("Back", func() -> void: _navigate(settings_return)).grab_focus()
 
 	else:
 		var shopping := screen == Screen.SHOP
 		_heading(market.stall_title(shop_stall) if shopping else "Inventory", 34)
 		inventory_panel = InventoryPanel.new()
 		content.add_child(inventory_panel)
-		inventory_panel.setup(inventory, market.stall_goods(shop_stall) if shopping else [])
-		_button("Back", func() -> void: _show_screen(Screen.PLAY)).grab_focus()
+		var slot_size := clampf(get_viewport_rect().size.x * .064, 57.0, 82.0)
+		var list_height := minf(slot_size * 3.0 + 8.0,
+			clampf(get_viewport_rect().size.y * .34, 124.0, 252.0))
+		inventory_panel.setup(inventory, market.stall_goods(shop_stall) if shopping else [],
+			shop_stall if shopping else -1, slot_size, list_height)
+		_button("Back", func() -> void: _navigate(Screen.PLAY)).grab_focus()
+
+
+func _open_saves() -> void:
+	saves_return = screen
+	save_status = ""
+	_navigate(Screen.SAVES)
+
+
+func _build_save_list() -> void:
+	_heading("Saved games", 39)
+	if saves_return == Screen.PAUSE:
+		_button("Add save", _add_save).grab_focus()
+	var entries := inventory.list_saves()
+	if not entries.is_empty():
+		var scroll := ScrollContainer.new()
+		scroll.custom_minimum_size = Vector2(325, minf(entries.size() * 49.0,
+			get_viewport_rect().size.y * .39))
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		content.add_child(scroll)
+		var rows := VBoxContainer.new()
+		rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(rows)
+		for entry in entries:
+			var button := Button.new()
+			button.text = "Load save %d   ·   %s" % [entry.id, entry.time]
+			button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			button.pressed.connect(_load_save.bind(entry.id))
+			rows.add_child(button)
+	elif save_status.is_empty():
+		save_status = "No saved games yet."
+	var note := Label.new()
+	note.name = "SaveStatus"
+	note.text = save_status
+	content.add_child(note)
+	var back := _button("Back", func() -> void: _navigate(saves_return))
+	if saves_return == Screen.TITLE:
+		back.grab_focus()
+
+
+func _add_save() -> void:
+	if traveling or wipe.visible or saves_return != Screen.PAUSE:
+		return
+	save_status = "Saved your progress." if inventory.add_save(make_checkpoint.call()) else "Could not save your progress."
+	_show_screen(Screen.SAVES)
+
+
+func _load_save(id: int) -> void:
+	if traveling or wipe.visible:
+		return
+	var config := inventory.read_save(id)
+	if config == null:
+		content.get_node("SaveStatus").text = "Could not read this save."
+		return
+	traveling = true
+	var restored: bool = await restore_checkpoint.call(config, inventory.restore_save)
+	traveling = false
+	if restored:
+		_show_screen(Screen.PLAY)
+		context.show_notice("Loaded save %d" % id, 3.0)
+	else:
+		content.get_node("SaveStatus").text = "Could not restore this save."
 
 
 func _open_settings(previous: Screen) -> void:
 	settings_return = previous
-	_show_screen(Screen.SETTINGS)
+	_navigate(Screen.SETTINGS)
 
 
 func _return_to_title() -> void:
+	if wipe.visible or traveling:
+		return
+	_wipe_to(_reload_title, true)
+
+
+func _reload_title() -> void:
 	get_tree().paused = false
 	get_tree().reload_current_scene()
 
@@ -242,6 +566,18 @@ func _set_map_scale(value: float) -> void:
 	settings.map_scale = value
 	settings.save_values()
 	_apply_hud_sizes()
+
+
+func _set_menu_text_scale(value: float) -> void:
+	settings.menu_text_scale = value
+	settings.save_values()
+	_apply_hud_sizes()
+
+
+func _text_size(base_size: int) -> int:
+	var screen_height := get_viewport_rect().size.y
+	var fullscreen_boost := clampf(screen_height / 800.0, 1.0, 1.25)
+	return roundi(base_size * settings.menu_text_scale * fullscreen_boost)
 
 
 func _graphics_options() -> void:
@@ -260,7 +596,7 @@ func _graphics_options() -> void:
 	row.add_child(options)
 	var explanation := Label.new()
 	explanation.add_theme_font_size_override("font_size", 11)
-	explanation.modulate = Color("#d9c29e")
+	explanation.modulate = PAPER
 	content.add_child(explanation)
 	_describe_graphics(explanation, settings.graphics_level)
 	options.item_selected.connect(func(level: int) -> void:
@@ -279,28 +615,33 @@ func _describe_graphics(label: Label, level: int) -> void:
 func _reset_sizes() -> void:
 	settings.hud_scale = 1.0
 	settings.map_scale = 1.0
+	settings.menu_text_scale = 1.0
 	settings.save_values()
 	_show_screen(Screen.SETTINGS)
 
 
-func _heading(title: String, font_size: int) -> void:
+func _heading(title: String, font_size: int, parent: Container = null) -> Label:
 	var heading := Label.new()
-	var serif := SystemFont.new()
-	serif.font_names = PackedStringArray(["Georgia", "DejaVu Serif", "Times New Roman"])
+	var display := MenuArt.display_font()
 	heading.text = title
-	heading.add_theme_font_override("font", serif)
-	heading.add_theme_font_size_override("font_size", font_size)
+	if screen == Screen.TITLE:
+		heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	heading.add_theme_font_override("font", display)
+	heading.add_theme_font_size_override("font_size", _text_size(font_size))
 	heading.add_theme_color_override("font_color", PAPER)
 	heading.add_theme_constant_override("outline_size", 4)
-	heading.add_theme_color_override("font_outline_color", Color("#1c1510"))
-	content.add_child(heading)
+	heading.add_theme_color_override("font_outline_color", FRAME)
+	(parent if parent != null else content).add_child(heading)
+	return heading
 
 
 func _button(label: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = label
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	button.custom_minimum_size = Vector2(270, 43)
+	button.custom_minimum_size = Vector2(272, 43)
+	if screen in [Screen.TITLE, Screen.PAUSE]:
+		button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	button.pressed.connect(action)
 	content.add_child(button)
@@ -333,7 +674,8 @@ func _slider(label: String, value: float, minimum: float, maximum: float, apply:
 
 
 func _settings_card() -> StyleBoxFlat:
-	var style := _button_style(Color("#241c19f5"), Color("#8e7558"))
+	var style := _button_style(MenuArt.PANEL.darkened(.18), MenuArt.EDGE)
+	style.set_border_width_all(0)
 	style.content_margin_left = 22
 	style.content_margin_right = 22
 	style.content_margin_top = 18
@@ -343,18 +685,30 @@ func _settings_card() -> StyleBoxFlat:
 
 func _menu_theme() -> Theme:
 	var result := Theme.new()
-	result.default_font = FONT
+	var type := SystemFont.new()
+	type.font_names = PackedStringArray(["Avenir Next", "DejaVu Sans", "Arial"])
+	type.font_weight = 650
+	result.default_font = type
 	result.default_font_size = 15
 	result.set_color("font_color", "Label", PAPER)
 	result.set_color("font_color", "Button", PAPER)
-	result.set_color("font_hover_color", "Button", PAPER)
+	result.set_color("font_hover_color", "Button", FRAME)
+	result.set_color("font_pressed_color", "Button", FRAME)
 	result.set_color("font_focus_color", "Button", PAPER)
-	result.set_stylebox("normal", "Button", _button_style(Color(FRAME, .94), Color("#716051")))
-	result.set_stylebox("hover", "Button", _button_style(Color("#54402e"), GOLD))
-	result.set_stylebox("pressed", "Button", _button_style(Color("#634c34"), GOLD))
-	var focus := _button_style(Color.TRANSPARENT, GOLD)
+	result.set_stylebox("normal", "Button", _button_style(MenuArt.PANEL, MenuArt.EDGE))
+	result.set_stylebox("hover", "Button", _button_style(PAPER, SIGNAL))
+	result.set_stylebox("pressed", "Button", _button_style(SIGNAL, PAPER))
+	var focus := _button_style(Color.TRANSPARENT, MenuArt.ICE_BLUE)
 	focus.draw_center = false
+	focus.border_width_left = 3
 	result.set_stylebox("focus", "Button", focus)
+	result.set_stylebox("panel", "PopupMenu", _settings_card())
+	result.set_color("font_color", "PopupMenu", PAPER)
+	result.set_color("font_hover_color", "PopupMenu", FRAME)
+	result.set_stylebox("hover", "PopupMenu", _button_style(PAPER, SIGNAL))
+	result.set_stylebox("slider", "HSlider", _button_style(MenuArt.INK, MenuArt.EDGE))
+	result.set_stylebox("grabber_area", "HSlider", _button_style(MenuArt.EDGE, MenuArt.ICE_BLUE))
+	result.set_stylebox("grabber_area_highlight", "HSlider", _button_style(MenuArt.EDGE, PAPER))
 	return result
 
 
@@ -362,7 +716,7 @@ func _button_style(fill: Color, border: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = fill
 	style.border_color = border
-	style.set_border_width_all(1)
+	style.border_width_bottom = 1
 	style.content_margin_left = 16
 	style.content_margin_right = 16
 	style.content_margin_top = 9

@@ -20,6 +20,9 @@ var bodies: Array[AnimatableBody3D] = []
 var trains: Array[PathFollow3D] = []
 var distances := PackedFloat32Array()
 var length := 0.0
+var route: Path3D
+var arrival_tram: PathFollow3D
+var departure_elapsed := 0.0
 
 func _ready() -> void:
 	var rails := RAILS.instantiate()
@@ -27,7 +30,7 @@ func _ready() -> void:
 	var mesh := rails.get_node("District") as MeshInstance3D
 	Art.apply_mesh_materials(mesh)
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://city/tram_line_3.json"))
-	var route := Path3D.new()
+	route = Path3D.new()
 	var guide := Curve3D.new()
 	guide.bake_interval = 1.2
 	for point: Array in data["positions"]:
@@ -82,6 +85,12 @@ func _ready() -> void:
 		trains.append(train)
 
 func _physics_process(delta: float) -> void:
+	if is_instance_valid(arrival_tram):
+		departure_elapsed += delta
+		arrival_tram.progress += minf(SERVICE_SPEED, 2.6 + departure_elapsed * 2.7) * delta
+		if departure_elapsed >= 7.0:
+			arrival_tram.queue_free()
+			arrival_tram = null
 	for i in trains.size():
 		if wait_time[i] > 0.0:
 			wait_time[i] = maxf(wait_time[i]-delta,0.0)
@@ -103,6 +112,51 @@ func _physics_process(delta: float) -> void:
 				continue
 		distances[i] = fposmod(distances[i]+step,length)
 		trains[i].progress = distances[i]
+
+func closest_stop_index(at: Vector3) -> int:
+	var closest := -1
+	var best := INF
+	for i in stops.size():
+		var point: Vector3 = stops[i].position
+		var distance := Vector2(point.x - at.x, point.z - at.z).length_squared()
+		if distance < best:
+			best = distance
+			closest = i
+	return closest
+
+
+func stop_view(stop: int, distance_ahead: float) -> Vector3:
+	var offset := fposmod(float(stops[stop].progress) + distance_ahead, length)
+	return route.to_global(route.curve.sample_baked(offset))
+
+
+func show_departure(stop: int) -> void:
+	if is_instance_valid(arrival_tram):
+		arrival_tram.queue_free()
+	var start := float(stops[stop].progress)
+	# Use a service car when one already occupies the same track segment.
+	for i in trains.size():
+		if absf(wrapf(distances[i] - start, -length * .5, length * .5)) < 9.0:
+			var ahead := maxf(6.0, wrapf(distances[i] - start, -length * .5, length * .5))
+			distances[i] = fposmod(start + ahead, length)
+			trains[i].progress = distances[i]
+			trains[i].reset_physics_interpolation()
+			wait_time[i] = 0.0
+			_pose_doors(i, 0.0)
+			docked_at[i] = -1
+			if next_stop[i] == stop:
+				next_stop[i] = (stop + 1) % stops.size()
+			arrival_tram = null
+			return
+	arrival_tram = PathFollow3D.new()
+	arrival_tram.name = "DepartingTram"
+	arrival_tram.rotation_mode = PathFollow3D.ROTATION_Y
+	arrival_tram.cubic_interp = false
+	route.add_child(arrival_tram)
+	arrival_tram.progress = start + 6.0
+	_build_car(arrival_tram, 0, false)
+	departure_elapsed = 0.0
+
 
 func _pose_doors(car: int, amount: float) -> void:
 	var stop := docked_at[car]
@@ -212,6 +266,7 @@ func _build_stop(stop: Dictionary, heading: Basis) -> void:
 	station.position = stop.position
 	station.basis = heading
 	add_child(station)
+	stop["shelter"] = station
 	var iron := Art.paint("Metal")
 	var seat := Art.paint("DarkWood")
 	var stone := Art.paint("LedgeStone")
@@ -227,7 +282,7 @@ func _build_stop(stop: Dictionary, heading: Basis) -> void:
 		_solid_box(station,Vector3(.21,.49,.16),Vector3(side*.36,.245,z),iron)
 	var sign := Label3D.new()
 	sign.font = Art.STREET_FONT
-	sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	sign.text = "3  ·  " + stop.name
 	sign.font_size = 44
 	sign.pixel_size = .005
@@ -242,7 +297,7 @@ func _solid_box(root: Node3D, size: Vector3, at: Vector3, material: Material) ->
 	var prop := _piece(root,size,at,material)
 	prop.create_convex_collision()
 
-func _build_car(train: Node3D, number: int) -> void:
+func _build_car(train: Node3D, number: int, service_car := true) -> void:
 	var steel := Art.paint("TramSteel")
 	var wood := Art.paint("DarkWood")
 	var cream := Art.paint("BayPlaster")
@@ -252,18 +307,19 @@ func _build_car(train: Node3D, number: int) -> void:
 	glazing.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glazing.albedo_color = Color(.43,.60,.57,.31)
 	glazing.roughness = .22
-	var body := AnimatableBody3D.new()
-	body.sync_to_physics = false
-	body.collision_layer = TRAM_LAYER
-	body.collision_mask = 0
-	train.add_child(body)
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(2.18,2.70,7.36)
-	var collider := CollisionShape3D.new()
-	collider.shape = shape
-	collider.position.y = 1.52
-	body.add_child(collider)
-	bodies.append(body)
+	if service_car:
+		var body := AnimatableBody3D.new()
+		body.sync_to_physics = false
+		body.collision_layer = TRAM_LAYER
+		body.collision_mask = 0
+		train.add_child(body)
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(2.18,2.70,7.36)
+		var collider := CollisionShape3D.new()
+		collider.shape = shape
+		collider.position.y = 1.52
+		body.add_child(collider)
+		bodies.append(body)
 	var leaves: Array[Node3D] = []
 	for side in [-1,1]:
 		for z in [-2.04,2.04]:
@@ -281,7 +337,8 @@ func _build_car(train: Node3D, number: int) -> void:
 			_piece(door,Vector3(.058,.69,.45),Vector3(0,2.04,0),glazing)
 			_piece(door,Vector3(.10,.93,.048),Vector3(0,2.07,direction*.23),cream)
 			leaves.append(door)
-	doors.append(leaves)
+	if service_car:
+		doors.append(leaves)
 	_piece(train,Vector3(1.90,.07,6.96),Vector3(0,.745,0),wood)
 	_piece(train,Vector3(.055,.06,5.7),Vector3(0,2.50,0),steel)
 	_piece(train, Vector3(2.17, .24, 7.38), Vector3(0,2.70,0), cream)
@@ -315,7 +372,7 @@ func _build_car(train: Node3D, number: int) -> void:
 		_piece(train,Vector3(1.42,.27,.07),Vector3(0,2.56,end*3.57),steel)
 		var sign := Label3D.new()
 		sign.font = Art.STREET_FONT
-		sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		sign.text = "3  "+service
 		sign.font_size = 57
 		sign.pixel_size = .0025

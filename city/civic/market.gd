@@ -2,18 +2,20 @@ extends Node3D
 
 const Art := preload("res://city/art.gd")
 const Clubs := preload("res://city/civic/clubs.gd")
-const FLAG := preload("res://city/civic/republic_flag.png")
+const Murals := preload("res://city/civic/murals.gd")
+const HouseLoot := preload("res://city/civic/house_loot.gd")
+const FLAG := preload("res://city/civic/republic_flag_painted.png")
 const FLAG_SHADER := preload("res://city/civic/flag.gdshader")
 const PRINTS := [
-	preload("res://city/civic/print_river.png"),
-	preload("res://city/civic/print_roofs.png"),
-	preload("res://city/civic/print_dusk.png"),
+	preload("res://city/civic/print_river_painted.png"),
+	preload("res://city/civic/print_roofs_painted.png"),
+	preload("res://city/civic/print_dusk_painted.png"),
 ]
 const GROUPS := [
-	[Clubs.NAMES[0], preload("res://city/civic/tag_kolosijek.png"),
+	["ŽELJO", Clubs.COLORS[0],
 		[Vector3(-2499.67,36.13,750.12), Vector3(-2509.57,36.56,721.16), Vector3(-3083.96,33.41,878.41)],
 		[-2.83, 1.82, .20]],
-	[Clubs.NAMES[1], preload("res://city/civic/tag_bedem.png"),
+	["BORDO", Clubs.COLORS[1],
 		[Vector3(-1459.80,59.68,-1092.68), Vector3(-1509.95,59.29,-1092.21), Vector3(-1374.09,62.33,-1083.96)],
 		[-.23, .29, 1.59]],
 ]
@@ -21,12 +23,28 @@ const GOODS := [
 	[["Fildžan", 4], ["Copper džezva", 8]],
 	[["Republic of Bosnia and Herzegovina flag", 7], ["Fez", 6]],
 	[["Miljacka print", 6], ["Old Town rooftops print", 6], ["Hills at dusk print", 6]],
+	[["Pivo", 3, true], ["Sudžuk", 7, true], ["Suho meso", 9, true]],
 ]
 const STALLS := [
 	["Coffee and copper", Vector3(147.0,49.24,-153.2), -.35, 0],
 	["Flags and fezzes", Vector3(159.2,49.99,-170.1), -.75, 1],
 	["Open-air print gallery", Vector3(-411.8,49.32,-10.0), 2.45, 2],
 	["Coffee and copper", Vector3(108.4,49.25,-164.4), 1.20, 0],
+	["Pivo i suhomesnato", Vector3(106,48.31,-150), -.35, 3],
+	["Pivo i suhomesnato", Vector3(-410,49.08,-4), 2.45, 3],
+]
+const POSTERS := [
+	[Vector3(110,48.30,-150), -.38, "BAŠČARŠIJA", "BAKAR · KAHVA", "#713d32"],
+	[Vector3(149,49.51,-118), 3.0, "KAZANDŽILUK", "BAKARNI ZANATI", "#425c56"],
+	[Vector3(-406,49.04,-4), 2.45, "GRADSKA TRŽNICA", "PIVO · SUHO MESO", "#696041"],
+	[Vector3(421,79.31,357), .54, "MAHALA", "ČAJ · KAHVA", "#626a43"],
+	[Vector3(-1250,49.34,36), -.3, "TRAMVAJ", "LINIJA 3", "#495c60"],
+	[Vector3(-2520,37.62,756), 1.1, "GRBAVICA", "PLAVO-BIJELI", "#3e6081"],
+	[Vector3(-1459,59.83,-1078), -.2, "CIGLANE", "BORDO-BIJELI", "#713b4a"],
+	[Vector3(-3448,30.59,1109), -2.93, "FK ŽELJEZNIČAR", "GRBAVICA · DAN UTAKMICE", "#365978"],
+	[Vector3(-3440,30.59,1112), -2.40, "GRBAVICA", "PLAVO-BIJELI", "#426a91"],
+	[Vector3(-1607,71.71,-1844), 2.81, "FK SARAJEVO", "KOŠEVO · DAN UTAKMICE", "#763448"],
+	[Vector3(-1599,71.72,-1844), 2.81, "KOŠEVO", "BORDO-BIJELI", "#873b51"],
 ]
 const SEATING := [
 	[Vector3(112,49.0,-164), .22], [Vector3(162,50.06,-167), 1.25],
@@ -47,6 +65,8 @@ const STREET_SETTINGS := [
 ]
 
 var player: CharacterBody3D
+var posters: Dictionary = {}
+var painted_walls: Dictionary = {}
 var active := -1
 var supporter_area := ""
 var stands: Dictionary = {}
@@ -80,7 +100,7 @@ func _ready() -> void:
 	for picture: Texture2D in PRINTS:
 		var art := _color(Color.WHITE)
 		art.albedo_texture = picture
-		art.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		art.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		pictures.append(art)
 
 func _physics_process(delta: float) -> void:
@@ -139,13 +159,19 @@ func _place_nearby() -> void:
 			if root:
 				street_settings[id] = root
 				_build_street_setting(root, site[2])
-	supporter_area = ""
-	var best := 39.0
+	for index in POSTERS.size():
+		if not posters.has(index):
+			var spec: Array = POSTERS[index]
+			var board := _grounded(spec[0], spec[1], 190.0)
+			if board:
+				posters[index] = board
+				_build_poster(board, spec)
+	Murals.place_nearby(self, player.global_position, painted_walls)
+	supporter_area = Clubs.district_at(Vector2(player.position.x, player.position.z))
 	for i in GROUPS.size():
 		var group: Array = GROUPS[i]
 		for j in group[2].size():
 			var position: Vector3 = group[2][j]
-			var horizontal := Vector2(position.x - player.position.x, position.z - player.position.z).length()
 			var id := Vector2i(i,j)
 			if not labels.has(id):
 				var heading: float = group[3][j]
@@ -155,10 +181,9 @@ func _place_nearby() -> void:
 					root.position.x = position.x
 					root.position.z = position.z
 					labels[id] = root
-					_graffiti(root, group[1])
-			if labels.has(id) and horizontal < best and absf(labels[id].position.y - player.position.y) < 8.0:
-				supporter_area = "%s supporter block" % group[0]
-				best = horizontal
+					var mark := _sign(root, group[0], Vector3(-.22,1.66,0), .012)
+					mark.modulate = group[1]
+					mark.rotation.z = .085
 
 func _grounded(at: Vector3, orientation: float, radius: float) -> Node3D:
 	if Vector2(at.x-player.position.x, at.z-player.position.z).length() > radius:
@@ -184,7 +209,7 @@ func _build_stall(root: Node3D, kind: int, title: String) -> void:
 		roof.rotation.x = -.13
 		_box(root, Vector3(2.12,.15,.06), Vector3(0,2.25,.47), awning)
 		_box(root, Vector3(1.87,.53,.08), Vector3(0,.50,-.35), timber)
-		_sign(root, title, Vector3(0,2.23,.514), .0059)
+		_sign(root, title, Vector3(0,2.23,.514), .0044 if kind == 3 else .0059)
 	if kind == 0:
 		for x in [-.64,-.29,.10,.54]:
 			_pot(root, Vector3(x,.96,-.12))
@@ -198,6 +223,8 @@ func _build_stall(root: Node3D, kind: int, title: String) -> void:
 			_box(root, Vector3(.024,.139,.027), Vector3(x+.105,1.147,.255), iron)
 		_flag(root, Vector3(-.94,1.91,.41), .52)
 		_flag(root, Vector3(.14,1.88,.41), .52)
+	elif kind == 3:
+		_food_display(root)
 	else:
 		for x in [-1.10,1.10]:
 			_box(root,Vector3(.08,1.94,.10),Vector3(x,.91,-.15),timber)
@@ -212,6 +239,59 @@ func _build_stall(root: Node3D, kind: int, title: String) -> void:
 				stand.rotation.z = leg * -.38
 			var rear := _box(root,Vector3(.068,1.09,.075),Vector3(x,.53,-.16),timber)
 			rear.rotation.x = -.27
+
+func _food_display(root: Node3D) -> void:
+	var glass := _color(Color("#633929"))
+	glass.roughness = .36
+	var label := _color(Color("#d5b585"))
+	for x in [-.72,-.60,-.48]:
+		_cylinder(root, Vector3(x,1.08,.12), .045,.049,.23,glass)
+		_cylinder(root, Vector3(x,1.217,.12), .022,.045,.045,glass)
+		_cylinder(root, Vector3(x,1.272,.12), .022,.022,.065,glass)
+		_cylinder(root, Vector3(x,1.31,.12), .024,.024,.014,copper)
+		_cylinder(root, Vector3(x,1.095,.12), .047,.048,.071,label)
+	for i in [1,2]:
+		var x: float = (i - 1) * .57
+		_box(root, Vector3(.49,.045,.40), Vector3(x,.984,.015), copper)
+		var food := HouseLoot.build(root, Vector3(x,1.011,.015), [GOODS[3][i][0], .40]) as Sprite3D
+		food.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+		food.offset = Vector2.ZERO
+		food.rotation.x = -PI * .5
+	_box(root, Vector3(1.87,.22,.055), Vector3(0,.70,.45), timber)
+	_sign(root, "PIVO · SUDŽUK · SUHO MESO", Vector3(0,.70,.481), .0029)
+
+
+func _build_poster(root: Node3D, spec: Array) -> void:
+	var ink := _color(Color(spec[4]))
+	var paper := _color(Color("#cfb58c"))
+	for leg in [-.61,.61]:
+		_box(root, Vector3(.07,2.10,.08), Vector3(leg,1.03,0), iron)
+		_cylinder(root, Vector3(leg,.045,0), .10,.12,.09,iron)
+	_box(root, Vector3(1.42,1.35,.095), Vector3(0,1.49,0), timber)
+	_box(root, Vector3(1.31,1.25,.021), Vector3(0,1.49,.053), paper)
+	_box(root, Vector3(1.22,.76,.012), Vector3(0,1.60,.069), ink)
+	for y in [1.25,1.92]:
+		_box(root, Vector3(1.11,.014,.013), Vector3(0,y,.077), paper)
+	_sign(root, spec[2], Vector3(0,1.61,.086), .0041)
+	_sign(root, spec[3], Vector3(0,1.10,.086), .00275)
+	if str(spec[2]) in ["FK ŽELJEZNIČAR", "FK SARAJEVO", "GRBAVICA", "KOŠEVO"]:
+		_supporter_pennants(root, ink, paper)
+	for corner in [-1,1]:
+		_box(root, Vector3(.074,.018,.015), Vector3(corner*.60,2.078,.071), iron)
+
+
+func _supporter_pennants(root: Node3D, ink: Material, paper: Material) -> void:
+	for x in [-1.05,1.05]:
+		_cylinder(root, Vector3(x,1.32,0), .028,.034,2.64,iron)
+		_cylinder(root, Vector3(x,2.67,0), .047,.047,.08,copper)
+	_box(root, Vector3(2.1,.022,.022), Vector3(0,2.51,0), iron)
+	for index in 7:
+		var x := (index - 3) * .30
+		var shape := PrismMesh.new()
+		shape.size = Vector3(.22,.27,.016)
+		var pennant := _mesh(root, shape, Vector3(x,2.37,.009), ink if index % 2 == 0 else paper)
+		pennant.rotation.z = PI
+
 
 func _build_street_setting(root: Node3D, kind: StreetSetting) -> void:
 	if kind == StreetSetting.PRODUCE:
@@ -283,16 +363,7 @@ func _flag(root: Node3D, at: Vector3, scale_factor: float) -> void:
 	_box(frame, Vector3(.027,.96,.028), Vector3(0,.02,0), iron)
 	_panel(frame, cloth, Vector2(1.55,.78), Vector3(.78,0,0), true)
 
-func _graffiti(root: Node3D, image: Texture2D) -> void:
-	var art := Sprite3D.new()
-	art.texture = image
-	art.pixel_size = .016
-	art.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	art.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-	art.position = Vector3(-.22,1.66,0)
-	root.add_child(art)
-
-func _sign(root: Node3D, title: String, at: Vector3, size: float) -> void:
+func _sign(root: Node3D, title: String, at: Vector3, size: float) -> Label3D:
 	var sign := Label3D.new()
 	sign.text = title
 	sign.font = Art.STREET_FONT
@@ -300,9 +371,10 @@ func _sign(root: Node3D, title: String, at: Vector3, size: float) -> void:
 	sign.pixel_size = size
 	sign.modulate = Color("#e0d3b3")
 	sign.outline_size = 5
-	sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	sign.position = at
 	root.add_child(sign)
+	return sign
 
 func _color(color: Color) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()

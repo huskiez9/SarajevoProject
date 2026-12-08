@@ -2,13 +2,15 @@ extends Node3D
 
 const Art := preload("res://city/art.gd")
 
+var display_materials: Dictionary[String, Material] = {}
+
 func _ready() -> void:
 	scale.y = 1.34
-	var stone := Art.paint("Trim")
-	var wood := Art.paint("DarkWood")
-	var copper := Art.paint("Copper")
-	var bronze := Art.paint("Metal")
-	var fountain := Art.paint("Water")
+	var stone := _material("Trim")
+	var wood := _material("DarkWood")
+	var copper := _material("Copper")
+	var bronze := _material("Metal")
+	var fountain := _material("Water")
 	_ring(3.16, 3.20, .52, Vector3(0, -.11, 0), stone, 8, true)
 	_ring(2.79, 2.83, .18, Vector3(0, .24, 0), stone)
 	_ring(1.82, 1.86, .59, Vector3(0, .62, 0), stone, 8, true)
@@ -45,6 +47,12 @@ func _ready() -> void:
 	_ring(.024, .25, .34, Vector3(0, 4.22, 0), copper)
 	_ring(.09, .075, .14, Vector3(0, 4.45, 0), bronze)
 
+func _material(name: String) -> Material:
+	if display_materials.has(name):
+		return display_materials[name]
+	return Art.paint(name)
+
+
 func _beam(start: Vector3, end: Vector3, thickness: float, material: Material) -> void:
 	var part := MeshInstance3D.new()
 	var shape := BoxMesh.new()
@@ -68,5 +76,5 @@ func _ring(top: float, bottom: float, height: float, at: Vector3,
 	part.mesh = shape
 	part.position = at
 	add_child(part)
-	if solid:
+	if solid and display_materials.is_empty():
 		part.create_convex_collision()

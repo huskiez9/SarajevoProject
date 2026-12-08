@@ -1,9 +1,9 @@
 extends Control
 
 const FONT := preload("res://city/civic/street_font.tres")
-const PAPER := Color("#f0debc")
-const BACKGROUND := Color("#211e1acc")
-const EDGE := Color("#ad8a60")
+const PAPER := Color("#ece5d2")
+const BACKGROUND := Color("#172024dd")
+const EDGE := Color("#9f9479")
 
 var hud_scale := 1.0
 var preview := false

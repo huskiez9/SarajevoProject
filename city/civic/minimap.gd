@@ -1,6 +1,7 @@
 extends Control
 
 const CLUBS := preload("res://city/civic/clubs.gd")
+const MenuArt := preload("res://city/ui/menu_art.gd")
 const MAP := preload("res://city/minimap.png")
 const FONT := preload("res://city/civic/street_font.tres")
 const WORLD_ORIGIN := Vector2(15360, 9216)
@@ -19,12 +20,13 @@ var player: Node3D
 var houses: Node
 var expanded := false
 var map_scale := 1.0
+var map_display_font := MenuArt.display_font()
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 
@@ -61,21 +63,30 @@ func _process(_delta: float) -> void:
 		queue_redraw()
 
 
+func expanded_margin() -> Vector2:
+	var viewport := get_viewport_rect().size
+	return Vector2(clampf(viewport.x * .065, 12.0, 100.0), clampf(viewport.y * .065, 12.0, 74.0))
+
+
 func _draw() -> void:
 	if not is_instance_valid(player) or size.x < 2.0 or size.y < 2.0:
 		return
 	var world_position := Vector2(player.global_position.x, player.global_position.z)
 	var box: Rect2
 	if expanded:
-		var margin := Vector2(clampf(size.x * .065, 12.0, 100.0), clampf(size.y * .065, 12.0, 74.0))
+		var margin := expanded_margin()
 		var shell := Rect2(margin, (size - margin * 2.0).max(Vector2(1.0, 1.0)))
-		draw_rect(Rect2(Vector2.ZERO, size), Color("#191718dc"))
-		draw_rect(shell, FRAME)
-		draw_rect(shell, GOLD, false)
+		draw_rect(Rect2(Vector2.ZERO, size), MenuArt.INK)
+		draw_rect(shell, MenuArt.PANEL)
+		draw_colored_polygon(PackedVector2Array([
+			shell.position, shell.position + Vector2(157,0),
+			shell.position + Vector2(136,34), shell.position + Vector2(0,34)
+		]), MenuArt.ORANGE)
 		if shell.size.y < 80.0:
 			return
-		box = Rect2(shell.position + Vector2(9, 38), shell.size - Vector2(18, 67))
-		draw_string(FONT, shell.position + Vector2(12, 25), "SARAJEVO", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, PAPER)
+		box = Rect2(shell.position + Vector2(9, 38),
+			(shell.size - Vector2(18, 67)).max(Vector2.ONE))
+		draw_string(map_display_font, shell.position + Vector2(12, 25), "Sarajevo", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, MenuArt.INK)
 		var close_text := "M / Esc  Close map"
 		var close_width := FONT.get_string_size(close_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 		if shell.size.x > close_width + 140:

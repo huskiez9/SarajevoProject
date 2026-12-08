@@ -1,7 +1,4 @@
-[gd_resource type="SystemFont" format=3]
+[gd_resource type="SystemFont" format=3 uid="uid://8gx6mp5n6svs"]
 
 [resource]
 font_names = PackedStringArray("Menlo", "Consolas", "Liberation Mono")
-font_antialiasing = 0
-font_hinting = 1
-font_subpixel_positioning = 0

@@ -17,3 +17,20 @@ python3 tools/generated-city/build.py /path/to/gis-work /path/to/staging-city --
 Copy the staged `neighborhoods/` and `neighborhoods.json` into `city/`. Public spaces follow OpenStreetMap land-use footprints. Small private yards are inferred beside mapped houses, with setbacks from roads, buildings, and water.
 
 After installing rebuilt districts or neighborhood overlays, run `python3 tools/generated-city/clean_plants.py city` to remove generated vegetation from the finished paving. The minimap is rendered from the same map inputs using `create_minimap.py`.
+
+
+To regenerate the separate street-front meshes, run:
+
+```sh
+python3 tools/generated-city/build.py /path/to/gis-work /path/to/staging-city --facades-only
+```
+
+Copy the staged `frontages/` into `city/`. The meshes add projecting details to long mapped frontages along the main urban corridor. Balcony decks become building collision with their district. The rest of the frontage mesh is scenery.
+
+To regenerate the modeled roof and façade trim for the wider city, run:
+
+```sh
+python3 tools/generated-city/build.py /path/to/gis-work /path/to/staging-city --architecture-only
+```
+
+Copy the staged `architecture/` into `city/`. Each detail mesh streams with its district. The generator follows the host roof pitch and footprint, checks setbacks against adjacent buildings, and skips landmarks with hand-modeled exteriors. Architectural trim is visual geometry and follows the existing building collision envelopes.

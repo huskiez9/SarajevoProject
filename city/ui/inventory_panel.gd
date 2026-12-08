@@ -1,5 +1,6 @@
 extends VBoxContainer
 
+const MenuArt := preload("res://city/ui/menu_art.gd")
 const Inventory := preload("res://city/ui/inventory.gd")
 const Sprites := preload("res://city/ui/item_sprites.gd")
 const ItemSlot := preload("res://city/ui/item_slot.gd")
@@ -8,6 +9,8 @@ const MINIMUM_CELLS := 18
 
 var inventory: Inventory
 var products: Array
+var stall_id := -1
+var cell_size := 46.0
 var selected_item := ""
 var wallet: Label
 var shop_rows: VBoxContainer
@@ -18,9 +21,12 @@ var selection: Label
 var feedback := Label.new()
 
 
-func setup(model: Inventory, stock: Array = []) -> void:
+func setup(model: Inventory, stock: Array = [], stall := -1,
+		slot_size := 46.0, list_height := 146.0) -> void:
 	inventory = model
 	products = stock
+	stall_id = stall
+	cell_size = slot_size
 	custom_minimum_size.x = 315.0
 	add_theme_constant_override("separation", 8)
 	wallet = Label.new()
@@ -32,7 +38,7 @@ func setup(model: Inventory, stock: Array = []) -> void:
 		grid = GridContainer.new()
 		quickbar = HBoxContainer.new()
 		selection = Label.new()
-		scroll.custom_minimum_size.y = 146.0
+		scroll.custom_minimum_size.y = list_height
 		grid.columns = GRID_COLUMNS
 		grid.add_theme_constant_override("h_separation", 4)
 		grid.add_theme_constant_override("v_separation", 4)
@@ -45,19 +51,19 @@ func setup(model: Inventory, stock: Array = []) -> void:
 		add_child(selection)
 		var help := Label.new()
 		help.text = "Drag items to slots, or select and press 1–3"
-		help.add_theme_font_size_override("font_size", 10)
-		help.modulate = Color("#d3b79a")
+		help.add_theme_font_size_override("font_size", 12)
+		help.modulate = MenuArt.PAPER
 		add_child(help)
 	else:
 		shop_rows = VBoxContainer.new()
-		scroll.custom_minimum_size.y = 43.0 * products.size()
+		scroll.custom_minimum_size.y = maxf(46.0 * products.size(), list_height * .75)
 		shop_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		shop_rows.add_theme_constant_override("separation", 5)
 		scroll.add_child(shop_rows)
 		add_child(scroll)
 	feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	feedback.add_theme_font_size_override("font_size", 12)
-	feedback.add_theme_color_override("font_color", Color("#dbbc8c"))
+	feedback.add_theme_color_override("font_color", MenuArt.BRASS)
 	add_child(feedback)
 	_refresh()
 
@@ -75,6 +81,19 @@ func buy_product(index: int) -> void:
 		Inventory.Purchase.SAVE_FAILED:
 			feedback.text = "Couldn't save the purchase. Your balance is unchanged."
 	wallet.text = "%d KM" % inventory.cash
+
+
+func _theft_id(item: String) -> String:
+	return "stall:%d:%s" % [stall_id, item]
+
+
+func _steal_product(item: String, button: Button) -> void:
+	if inventory.collect(_theft_id(item), item, 0):
+		button.disabled = true
+		button.text = "Taken"
+		feedback.text = "Stole %s." % item
+	else:
+		feedback.text = "Could not take %s." % item
 
 
 func assign_slot(index: int) -> void:
@@ -134,6 +153,7 @@ func _refresh() -> void:
 
 func _slot(parent: Container, item: String, quick_index := -1) -> ItemSlot:
 	var cell := ItemSlot.new()
+	cell.cell_size = cell_size
 	cell.item = item
 	cell.count = inventory.items.get(item, 0)
 	cell.quick_index = quick_index
@@ -156,14 +176,17 @@ func _shop_row(index: int) -> void:
 	shop_rows.add_child(entry)
 	var icon := TextureRect.new()
 	icon.texture = Sprites.texture_for(product[0])
-	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.custom_minimum_size = Vector2(31, 31)
+	icon.custom_minimum_size = Vector2.ONE * maxf(31.0,cell_size*.63)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	entry.add_child(icon)
 	var button := Button.new()
 	button.text = "%d   %s" % [index + 1, product[0]]
+	var can_steal: bool = stall_id >= 0 and product.size() > 2 and product[2]
+	if can_steal:
+		button.text = "%d  Buy %s" % [index + 1, product[0]]
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -173,13 +196,19 @@ func _shop_row(index: int) -> void:
 	var price := Label.new()
 	price.text = "%d KM" % product[1]
 	entry.add_child(price)
+	if can_steal:
+		var steal := Button.new()
+		steal.disabled = inventory.claimed.has(_theft_id(product[0]))
+		steal.text = "Taken" if steal.disabled else "Steal"
+		steal.pressed.connect(_steal_product.bind(product[0], steal))
+		entry.add_child(steal)
 
 
 func _section(title: String) -> void:
 	var label := Label.new()
 	label.text = title
 	label.add_theme_font_size_override("font_size", 12)
-	label.modulate = Color("#d9bc9b")
+	label.modulate = MenuArt.BRASS
 	add_child(label)
 
 

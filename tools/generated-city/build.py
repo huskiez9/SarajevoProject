@@ -12,6 +12,8 @@ import numpy as np
 import osmium
 import details
 import rivers
+import street_fronts
+import building_trim
 from understory import Understory
 import rasterio
 from pyproj import Transformer
@@ -24,11 +26,17 @@ from shapely.strtree import STRtree
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("source_data", type=Path, help="Directory containing the cached OSM data, DEM and route inputs")
 parser.add_argument("output_city", type=Path, help="Destination for generated districts and metadata")
-parser.add_argument("--neighborhoods-only", action="store_true",
+modes = parser.add_mutually_exclusive_group()
+modes.add_argument("--architecture-only", action="store_true",
+                   help="Generate architectural trim on the existing building models")
+modes.add_argument("--facades-only", action="store_true",
+                   help="Generate the physical street-front details for long buildings")
+modes.add_argument("--neighborhoods-only", action="store_true",
                     help="Generate optional mapped open spaces and residential yards")
 args = parser.parse_args()
 WORK = args.source_data
-OUTPUT = args.output_city / "districts"
+OUTPUT = args.output_city / ("architecture" if args.architecture_only
+                             else "frontages" if args.facades_only else "districts")
 if not args.neighborhoods_only:
     OUTPUT.mkdir(parents=True, exist_ok=True)
 TILE, GRID = 1024, 16
@@ -352,7 +360,8 @@ if args.neighborhoods_only:
     neighborhoods.bake(globals(), neighborhood_output)
     raise SystemExit(0)
 
-rivers.build_water(globals())
+if not (args.facades_only or args.architecture_only):
+    rivers.build_water(globals())
 roads = [section for line, tags in roads for section in rivers.eastern_track_sections(line, tags)]
 def assemble_road_crossing(roads, footprint, component_count, name=None):
     """Use one deck where a bridge has separately mapped sidewalk ways."""
@@ -418,7 +427,8 @@ for group in bridge_groups.values():
         roads.append((line, tags))
 roads = [(rivers.bridge_landings(line), tags) if tags.get("bridge") not in (None,"no")
          else (line, tags) for line, tags in roads]
-(OUTPUT.parent/"river_flows.json").write_text(json.dumps(rivers.row_data,separators=(",",":")))
+if not (args.facades_only or args.architecture_only):
+    (OUTPUT.parent/"river_flows.json").write_text(json.dumps(rivers.row_data,separators=(",",":")))
 
 buildings = [(p,t) for p,t in features if t.get("building", t.get("building:part", "no")) != "no"]
 hall = next(p for p,t in buildings if t.get("name")=="Vijećnica")
@@ -480,6 +490,7 @@ def record_landmark(name, category, x, z, height):
     landmarks.append([name, category, round(x,2), round(float(height),2), round(z,2)])
 
 print("Building footprints, roofs and landmark records", flush=True)
+architecture_count = 0
 large_facade_tiles = {(-2,-1),(-1,-1),(0,-1),(-2,0),(-1,0),(0,0)}
 target_tiles = {(x, z) for x in range(bounds[0], bounds[2]) for z in range(bounds[1], bounds[3])}
 for poly, tags in buildings:
@@ -546,7 +557,19 @@ for poly, tags in buildings:
             and facade in ("Facade","Stone","Brick","Apartment","Commercial","Institution")
             and (details.habsburg_frontage(poly) or (center_blocks and height >= 10.5))):
         facade = "PeriodFacade"
-    top_mesh(tile, "Concrete", coords, indices, lower, underside=True)
+    heritage_style = details.HERITAGE_FACADES.get(tags.get("wikidata"))
+    if heritage_style:
+        facade, authored_height, _ = heritage_style
+        roof_floor = max(typical + authored_height, float(np.max(lower)) + 1.6)
+    civic_style = details.CIVIC_FACADES.get(tags.get("wikidata"))
+    if civic_style:
+        facade, minimum_height = civic_style
+        roof_floor = max(roof_floor, typical + minimum_height)
+    if args.facades_only:
+        street_fronts.build(poly,tags,tile,facade,typical,roof_floor,historic=historic or worship)
+        continue
+    if not args.architecture_only:
+        top_mesh(tile, "Concrete", coords, indices, lower, underside=True)
     style = tags.get("roof:shape")
     roof_material = "TileRoof"
     if house and not historic and not worship:
@@ -555,8 +578,14 @@ for poly, tags in buildings:
         style, roof_material = "flat", "Lead"
     elif tags.get("name") == "Crkva svetog Josipa":
         style, roof_material = "gabled", "SlateRoof"
-    if canopy:
+    if canopy or civic_style:
         style = "flat"
+    if heritage_style:
+        style = heritage_style[2]
+        if facade == "DespicWall":
+            roof_material = "Copper"
+        elif facade == "InatWall":
+            roof_material = "TileRoof"
     if style is None and not historic and not worship:
         if small:
             style = "skillion" if seed % 3 else "flat"
@@ -564,6 +593,32 @@ for poly, tags in buildings:
             style = ("gabled", "gabled", "gabled", "skillion", "flat")[seed % 5]
     elif style is None and not small and poly.area < 320 and facade != "Industrial":
         style = "gabled"
+    if args.architecture_only:
+        height_at = lambda point: roof_floor
+        pitched = False
+        if style in ("gabled","hipped","pyramidal") and not poly.interiors and poly.area < 2500:
+            rect = np.asarray(poly.minimum_rotated_rectangle.exterior.coords)[:4]
+            edges = np.roll(rect,-1,axis=0)-rect
+            axis = edges[np.argmax(np.linalg.norm(edges,axis=1))]
+            axis /= np.linalg.norm(axis)
+            cross = np.array([-axis[1],axis[0]])
+            middle = np.asarray(poly.centroid.coords[0])
+            span = max(.75,np.ptp((coords-middle) @ cross)*.5)
+            peak = np.clip(num(tags.get("roof:height"), span*.42), .65, 5.0)
+            height_at = lambda point: roof_floor + peak * np.clip(1-abs((point-middle) @ cross)/span,0,1)
+            pitched = True
+        elif style == "skillion":
+            rect = np.asarray(poly.minimum_rotated_rectangle.exterior.coords)[:4]
+            edges = np.roll(rect,-1,axis=0)-rect
+            slope = edges[np.argmin(np.linalg.norm(edges,axis=1))]
+            slope /= max(np.linalg.norm(slope), .001)
+            slope *= .19 if seed % 2 else -.19
+            base_level = np.min(coords @ slope)
+            height_at = lambda point: roof_floor + point @ slope - base_level
+            pitched = True
+        architecture_count += building_trim.build(tile,poly,tags,facade,typical,roof_floor,
+            roof_material,height_at,pitched=pitched)
+        continue
     roof = np.full(len(coords), roof_floor)
     # Add a ridge by splitting the footprint into a pair of projected roof slopes.
     roof_profile = None
@@ -643,9 +698,18 @@ for poly, tags in buildings:
     if not canopy and (not tags.get("building:part") or tags.get("name") == saborna_name):
         details.detail_building(poly,tags,tile,facade,typical,roof_floor,
                                 central_frontage=tile in large_facade_tiles)
-    if historic or worship:
+    if historic or worship or civic_style or heritage_style:
         record_landmark(tags.get("name",heritage_name), tags.get("historic",heritage_kind or "place_of_worship"),
                         x,z,elevation(x,z)+2.4)
+if args.facades_only or args.architecture_only:
+    for (x, z), materials in sorted(chunks.items()):
+        if materials:
+            save_glb(OUTPUT/f"{x}_{z}.glb", materials)
+    tiles_written = sum(bool(materials) for materials in chunks.values())
+    print(f"Wrote {tiles_written} {OUTPUT.name} tiles", flush=True)
+    if args.architecture_only:
+        print(f"Architectural detail evaluated for {architecture_count} buildings", flush=True)
+    raise SystemExit(0)
 for point, name, category in landmark_points:
     record_landmark(name,category,point.x,point.y,elevation(point.x,point.y)+2.4)
 

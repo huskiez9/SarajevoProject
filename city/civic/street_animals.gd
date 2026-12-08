@@ -1,7 +1,7 @@
 extends Node3D
 
-const CATS := preload("res://city/civic/cats.png")
-const PIGEONS := preload("res://city/civic/pigeons.png")
+const CATS := preload("res://city/civic/cats_painted.png")
+const PIGEONS := preload("res://city/civic/pigeons_painted.png")
 const SEBILJ := Vector2(143.43, -164.18)
 const CELL_SIZE := 58.0
 
@@ -89,9 +89,9 @@ func _spawn(point: Vector3, cat: bool, roof_allowed: bool, coat: int) -> Animal:
 	animal.sprite.texture = CATS if cat else PIGEONS
 	animal.sprite.hframes = 4 if cat else 6
 	animal.sprite.vframes = 4 if cat else 1
-	animal.sprite.pixel_size = .05 if cat else .04
+	animal.sprite.pixel_size = .005 if cat else .004
 	animal.sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-	animal.sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	animal.sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	animal.sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	animal.sprite.position.y = .30 if cat else .22
 	animal.sprite.frame = coat * 4 if cat else 0

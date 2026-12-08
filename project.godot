@@ -10,10 +10,12 @@ config_version=5
 
 [application]
 
-config/name="Sarajevo Game"
+config/name="Klošar Simulator 2026"
 run/main_scene="res://city/main_menu.tscn"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="Godot/app_userdata/Sarajevo Game"
 config/features=PackedStringArray("4.6", "Forward Plus")
-config/icon="res://icon.svg"
+config/icon="res://city/ui/bandit_emblem.png"
 
 [physics]
 

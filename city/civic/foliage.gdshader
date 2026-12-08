@@ -1,8 +1,9 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley;
 
-uniform sampler2D sprite : source_color, filter_nearest_mipmap;
+uniform sampler2D sprite : source_color, filter_linear_mipmap;
 uniform float sway = 0.15;
+uniform float petal_bounce = 0.0;
 uniform float bend_base = 0.0;
 uniform float fade_start = 110.0;
 uniform float fade_end = 156.0;
@@ -28,7 +29,11 @@ void vertex() {
 
 void fragment() {
 	vec4 leaf = texture(sprite, UV);
-	ALBEDO = leaf.rgb * COLOR.rgb;
+	vec3 painted = leaf.rgb * COLOR.rgb;
+	float value = dot(painted,vec3(.2126,.7152,.0722));
+	ALBEDO = mix(painted, value*vec3(.86,1.05,.90), .32);
+	float petals = smoothstep(.07,.38,painted.r - painted.b) * smoothstep(.6,.95,painted.r / max(.01,painted.g));
+	EMISSION = painted * petals * petal_bounce;
 	ALPHA = leaf.a * (1.0 - smoothstep(fade_start, fade_end, camera_distance));
 	ALPHA_SCISSOR_THRESHOLD = .45;
 	ROUGHNESS = .95;

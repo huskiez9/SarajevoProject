@@ -34,11 +34,11 @@ static func entry(house: int, cache: int) -> Array:
 static func build(parent: Node3D, at: Vector3, item: Array) -> Node3D:
 	var prop := Sprite3D.new()
 	prop.texture = Sprites.texture_for(item[0])
-	prop.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	prop.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	prop.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 	prop.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-	prop.pixel_size = maxf(.20, item[1]) / 11.0
-	prop.offset = Vector2(0, 6)
+	prop.pixel_size = maxf(.20, item[1]) / 132.0
+	prop.offset = Vector2(0, 72)
 	prop.position = at
 	parent.add_child(prop)
 	return prop
