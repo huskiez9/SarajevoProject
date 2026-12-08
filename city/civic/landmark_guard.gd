@@ -129,7 +129,7 @@ func _pursue(delta: float) -> bool:
 	var space := get_world_3d().direct_space_state
 	var excluded: Array[RID] = [player.get_rid()]
 	var ground := space.intersect_ray(PhysicsRayQueryParameters3D.create(
-		next + Vector3.UP * .55, next - Vector3.UP * .45, 3, excluded))
+		next + Vector3.UP * .55, next - Vector3.UP * .68, 3, excluded))
 	if ground.is_empty() or ground.normal.y < .68 or (ground.collider.collision_layer & 10) != 0:
 		return false
 	next.y = ground.position.y + .035
@@ -225,16 +225,32 @@ func touches_player() -> bool:
 
 static func make_path(marker: Node3D, player_body: CharacterBody3D) -> PackedVector3Array:
 	var space := marker.get_world_3d().direct_space_state
-	for width: float in [4.8, 3.5, 2.25]:
-		for turn in 8:
+	var entrance := marker.global_position
+	for distance: float in [2.8, 4.8, 1.65, 7.5]:
+		for turn: int in [0, 1, -1, 2, -2, 3, -3, 4]:
 			var angle := turn * TAU / 8
 			var axis := marker.global_basis.x.rotated(Vector3.UP, angle)
 			var outward := marker.global_basis.z.rotated(Vector3.UP, angle)
-			var route := _sample_route(space, marker.global_position + outward * 2.8,
-				axis, width, 7, player_body.get_rid())
-			if not route.is_empty():
-				return route
+			var center := entrance + outward * distance
+			# A clear patrol on its own can still be on the far side of a wall.
+			var approach := _sample_route(space, entrance.lerp(center, .5), outward,
+				distance * .5, 7, player_body.get_rid())
+			if not _fits_route(approach, player_body):
+				continue
+			for width: float in [4.8, 3.5, 2.25]:
+				var route := _sample_route(space, center, axis, width, 7, player_body.get_rid())
+				if _fits_route(route, player_body):
+					return route
 	return PackedVector3Array()
+
+
+static func _fits_route(route: PackedVector3Array, player_body: CharacterBody3D) -> bool:
+	if route.is_empty():
+		return false
+	for point in route:
+		if not player_body._can_fit_at(point + Vector3.UP * .09):
+			return false
+	return true
 
 
 static func make_street_path(center: Vector3, tangent: Vector3, player_body: CharacterBody3D) -> PackedVector3Array:
@@ -268,6 +284,7 @@ static func _sample_route(space: PhysicsDirectSpaceState3D, center: Vector3, axi
 				var clearance := Vector3.UP * float(height)
 				var ray := PhysicsRayQueryParameters3D.create(route[-1] + clearance,
 					point + clearance, 1, [player_rid])
+				ray.hit_from_inside = true
 				if not space.intersect_ray(ray).is_empty():
 					return PackedVector3Array()
 		route.append(point)
