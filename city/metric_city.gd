@@ -13,6 +13,7 @@ const SebiljModel := preload("res://city/sebilj.gd")
 const Plants := preload("res://city/civic/plants.gd")
 const Cemeteries := preload("res://city/civic/cemeteries.gd")
 const Civic := preload("res://city/civic/landmarks.gd")
+const PedestrianCrowd := preload("res://city/civic/pedestrian_crowd.gd")
 const StreetAnimals := preload("res://city/civic/street_animals.gd")
 const Market := preload("res://city/civic/market.gd")
 const Minimap := preload("res://city/civic/minimap.gd")
@@ -145,6 +146,11 @@ func _add_civic_systems() -> void:
 	var animals := StreetAnimals.new()
 	animals.player = player
 	add_child(animals)
+	var crowd := PedestrianCrowd.new()
+	crowd.name = "PedestrianCrowd"
+	crowd.player = player
+	crowd.atmosphere = atmosphere
+	add_child(crowd)
 	market = Market.new()
 	market.player = player
 	add_child(market)
