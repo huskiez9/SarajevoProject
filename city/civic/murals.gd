@@ -1,6 +1,10 @@
 extends RefCounted
 
 const BUILDING_LAYER := 8
+const HANGING_SPACING := 110.0
+const HANGING := preload("res://city/civic/wall_hanging.gdshader")
+const NOTICE := preload("res://city/civic/print_roofs_painted.png")
+const CLOTH := preload("res://city/civic/republic_flag_painted.png")
 const PAINTS := [
 	preload("res://city/civic/mural_miljacka.png"),
 	preload("res://city/civic/mural_mahala.png"),
@@ -24,6 +28,7 @@ static func place_nearby(parent: Node3D, player_position: Vector3, placed: Dicti
 		var wall := _find_wall(parent.get_world_3d().direct_space_state, anchor, site[2])
 		if not wall.is_empty():
 			placed[i] = _paint(parent, wall.position, wall.normal, site[2], PAINTS[site[1]])
+			_add_hanging(parent, wall, site[2], i % 2 == 0)
 
 
 static func _find_wall(space: PhysicsDirectSpaceState3D, at: Vector3, size: Vector2) -> Dictionary:
@@ -42,7 +47,7 @@ static func _find_wall(space: PhysicsDirectSpaceState3D, at: Vector3, size: Vect
 			for slide: float in [0.0, -1.2, 1.2]:
 				var anchor: Vector3 = hit.position + right*slide
 				if _fits_wall(space, anchor, normal, right, size, hit.collider):
-					return {"position": anchor, "normal": normal}
+					return {"position": anchor, "normal": normal, "collider": hit.collider}
 	return {}
 
 
@@ -84,3 +89,41 @@ static func _paint(parent: Node3D, at: Vector3, normal: Vector3, size: Vector2, 
 	mural.global_position = at + normal*.025
 	mural.look_at(mural.global_position+normal,Vector3.UP,true)
 	return mural
+
+
+static func _add_hanging(parent: Node3D, wall: Dictionary, mural_size: Vector2, cloth: bool) -> void:
+	var position: Vector3 = wall.position
+	for existing in parent.get_tree().get_nodes_in_group("animated_wall_hangings"):
+		if existing.get_parent() == parent and existing.global_position.distance_squared_to(position) < HANGING_SPACING ** 2:
+			return
+	var normal: Vector3 = wall.normal
+	var right := Vector3.UP.cross(normal).normalized()
+	var size := Vector2(.92, .46) if cloth else Vector2(.72, .55)
+	var space := parent.get_world_3d().direct_space_state
+	var horizontal := right * (mural_size.x * .5 + size.x * .5 + .22)
+	var above := Vector3.UP * (mural_size.y * .5 + size.y * .5 + .18)
+	for offset in [horizontal, -horizontal, above]:
+		var at: Vector3 = wall.position + offset
+		if not _fits_wall(space, at, normal, right, size, wall.collider):
+			continue
+		var quad := QuadMesh.new()
+		quad.size = size
+		quad.subdivide_width = 9
+		quad.subdivide_depth = 7
+		var material := ShaderMaterial.new()
+		material.shader = HANGING
+		material.set_shader_parameter("design", CLOTH if cloth else NOTICE)
+		material.set_shader_parameter("motion", .043 if cloth else .018)
+		material.set_shader_parameter("hanging_size", size)
+		material.set_shader_parameter("wind_phase", float(posmod(hash(Vector2(at.x, at.z)), 1000)) * TAU / 1000.0)
+		material.set_shader_parameter("loose_corner", .0 if cloth else 1.0)
+		quad.material = material
+		var hanging := MeshInstance3D.new()
+		hanging.name = "WallCloth" if cloth else "PinnedPrint"
+		hanging.mesh = quad
+		hanging.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(hanging)
+		hanging.add_to_group("animated_wall_hangings")
+		hanging.global_position = at + normal * .032
+		hanging.look_at(hanging.global_position + normal, Vector3.UP, true)
+		return

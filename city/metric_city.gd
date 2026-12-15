@@ -1,7 +1,7 @@
 extends Node3D
 
 const COLLISION_MARGIN := 72.0
-const OUTSKIRT_STOPS := ["Čengić vila", "Otoka", "Alipašin Most", "Stup", "Ilidža"]
+const Custody := preload("res://city/civic/custody_cell.gd")
 const VISIBLE_RADIUS := 2
 const COMPATIBILITY_RADIUS := 1
 const STREAM_INTERVAL := .065
@@ -46,6 +46,7 @@ const DECORATION := ["Paint", "Water", "Door", "ChurchDoor", "MosqueDoor", "Shop
 var available: Dictionary = {}
 var loaded: Dictionary = {}
 const FAST_TRAVEL := [
+	[Custody.STOP, Custody.TRAM_PLATFORM],
 	["Sebilj", Vector3(145,49.5,-173)],
 	["Vijećnica", Vector3(335,51,-73)],
 	["Inat kuća", Vector3(373,46.6,-27)],
@@ -67,6 +68,8 @@ var market: Market
 var context: ContextHud
 var gear: Gear
 var houses: NightHouses
+var custody_room: Node3D
+var custody_environment: Environment
 var previous_supporter_area := ""
 var tile_size: int
 var center := Vector2i(100000, 100000)
@@ -105,6 +108,7 @@ func _ready() -> void:
 	var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://city/districts.json"))
 	tile_size = int(info["tile_size"])
 	destinations = info["landmarks"]
+	destinations.append([Custody.STATION, "police", Custody.ANCHOR.x, Custody.ANCHOR.y, Custody.ANCHOR.z])
 	for site: Dictionary in Cemeteries.SITE_DATA.data:
 		var at: Array = site["anchor"]
 		destinations.append([site["name"], "cemetery", at[0], at[1], at[2]])
@@ -145,10 +149,12 @@ func _add_atmosphere() -> void:
 	street_lighting = StreetLighting.new()
 	street_lighting.name = "StreetLighting"
 	street_lighting.atmosphere = atmosphere
+	street_lighting.player = player
 	street_lighting.tile_size = tile_size
 	add_child(street_lighting)
 
 func _add_civic_systems() -> void:
+	Custody.add_wayfinding(self)
 	var civic := Civic.new()
 	civic.atmosphere = atmosphere
 	add_child(civic)
@@ -187,13 +193,14 @@ func _add_hud() -> void:
 	houses.player = player
 	houses.gear = gear
 	houses.atmosphere = atmosphere
+	houses.street_lighting = street_lighting
 	houses.inventory = inventory
 	add_child(houses)
 	houses.set_door_light_enabled(graphics.graphics_level > 0)
 	context = ContextHud.new()
 	context.name = "Context"
 	$Controls.add_child(context)
-	atmosphere.fog_arrived.connect(func() -> void: context.show_notice("Low fog moving in", 6.0))
+	atmosphere.fog_arrived.connect(func() -> void: context.show_notice("Mist rolling in · Nightfall in 2 min", 6.0))
 	var minimap := Minimap.new()
 	minimap.name = "Minimap"
 	minimap.player = player
@@ -229,7 +236,8 @@ func _add_hud() -> void:
 	menu.near_ticket_stop = _near_ticket_stop
 	menu.make_checkpoint = _checkpoint
 	menu.restore_checkpoint = _restore_checkpoint
-	menu.restart_after_capture = _restart_after_capture
+	menu.enter_custody = _enter_custody
+	menu.release_custody = _release_custody
 	menu.travel_stop = _fast_travel_stop
 	menu.hotbar = hotbar
 	menu.title_camera = camera
@@ -284,6 +292,8 @@ func _apply_render_distance(meters: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if is_instance_valid(custody_room):
+		return
 	var current := _tile_at(player.position)
 	var activity: String = player.tram_prompt
 	if not player.ground_available:
@@ -296,7 +306,18 @@ func _process(delta: float) -> void:
 		activity = "T  Tram tickets" if activity.is_empty() else activity + "   ·   T  Tickets"
 	elif activity.is_empty() and atmosphere.is_night() and _at_tram_stop():
 		activity = "Trams closed until dawn"
+	var lamp_action := street_lighting.switch_prompt()
+	if not lamp_action.is_empty():
+		if activity.is_empty() or not houses.blocks_market():
+			activity = lamp_action
+		else:
+			activity += "   ·   " + lamp_action
 	context.set_action(activity)
+	context.set_market_offer(houses.market_offer())
+	var exposure := -1
+	if street_lighting.tracks_player_exposure() and not houses.transitioning and not houses.caught:
+		exposure = int(street_lighting.player_in_lamplight)
+	context.set_exposure(exposure)
 	context.set_aiming(gear.item == ToolSprites.GRAPPLE and not gear.indoor and not player.flying and player.tram_car < 0)
 	if not gear.message.is_empty():
 		context.show_notice(gear.message, 3.6)
@@ -626,31 +647,64 @@ func _add_trees(district: MeshInstance3D, trees: Array) -> void:
 	for form in species.size():
 		Plants.trees(district, species[form], form)
 
-func _restart_after_capture() -> String:
-	var site: Vector3 = houses.exit_position if houses.entered >= 0 else player.global_position
-	var candidates: Array[Dictionary] = []
-	for stop: Dictionary in player.tram.stops:
-		var point: Vector3 = stop.position
-		var distance := Vector2(site.x - point.x, site.z - point.z).length_squared()
-		if stop.name in OUTSKIRT_STOPS and distance > 320.0 ** 2 and available.has(_tile_at(point)):
-			candidates.append({"stop": stop, "distance": distance})
-	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.distance < b.distance)
-	for candidate in candidates:
-		var stop: Dictionary = candidate.stop
-		var tile := _tile_at(stop.position)
-		var state: Dictionary = await _prepare_relocation(tile)
-		var landing := _travel_landing(stop) if loaded.has(tile) else Vector3.INF
-		if landing != Vector3.INF:
-			_land_player(landing)
-			houses.retry_after_capture()
-			_finish_relocation(state)
-			return stop.name
-		_finish_relocation(state)
-	var state: Dictionary = await _prepare_relocation(_tile_at(player.spawn))
-	_land_player(player.spawn)
+func _enter_custody() -> void:
+	if is_instance_valid(custody_room):
+		return
+	custody_room = Custody.build(self)
+	houses.play_jail_latch()
+	_land_player(custody_room.position + Vector3(.38, .12, 1.72))
 	houses.retry_after_capture()
+	gear.set_indoor(true)
+	gear.set_process_unhandled_input(false)
+	var eyes := $Player/Eyes as Camera3D
+	custody_environment = eyes.environment
+	var interior := Environment.new()
+	interior.background_mode = Environment.BG_COLOR
+	interior.background_color = Color("#202624")
+	interior.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	interior.ambient_light_color = Color("#c5ccc0")
+	interior.ambient_light_energy = .35
+	eyes.environment = interior
+	player.rotation.y = 0.0
+	eyes.rotation.x = -.05
+	player.reset_physics_interpolation()
+
+
+func _release_custody() -> bool:
+	if not is_instance_valid(custody_room):
+		return false
+	var tile := _tile_at(Custody.EXIT)
+	var state: Dictionary = await _prepare_relocation(tile)
+	var landing := Vector3.INF
+	if loaded.has(tile):
+		for offset in [Vector3.ZERO, Vector3(2.0, 0, 4.0), Vector3(0, 0, 8.0)]:
+			landing = _stop_floor(Custody.EXIT + offset)
+			if landing != Vector3.INF:
+				break
+		if landing == Vector3.INF:
+			var stop: int = player.tram.closest_stop_index(Custody.TRAM_PLATFORM)
+			if stop >= 0:
+				landing = _travel_landing(player.tram.stops[stop])
+	if landing == Vector3.INF or not houses.inventory.confiscate_cash():
+		_finish_relocation(state)
+		return false
+	$Player/Eyes.environment = custody_environment
+	custody_environment = null
+	custody_room.queue_free()
+	custody_room = null
+	houses.play_jail_latch()
+	gear.set_indoor(false)
+	gear.set_process_unhandled_input(true)
+	_land_player(landing)
+	var delta: Vector3 = Custody.TRAM_PLATFORM - landing
+	player.rotation.y = atan2(-delta.x, -delta.z)
+	$Player/Eyes.rotation.x = 0.0
+	player.reset_physics_interpolation()
+	# Custody is presented as a day served; morning service is available on release.
+	atmosphere._advance_clock(atmosphere.CYCLE_LENGTH - atmosphere.elapsed + 24.0)
+	atmosphere._apply()
 	_finish_relocation(state)
-	return ""
+	return true
 
 
 func _at_tram_stop() -> bool:
@@ -669,7 +723,7 @@ func _checkpoint() -> Dictionary:
 	elif player.is_on_floor() and not player.flying and player.tram_car < 0:
 		location = player.global_position
 	return {"position": location, "yaw": player.rotation.y, "elapsed": atmosphere.elapsed,
-		"day": atmosphere.day_number}
+		"day": atmosphere.day_number, "mist_cycle": true}
 
 
 func _restore_checkpoint(config: ConfigFile, apply_inventory: Callable) -> bool:
@@ -684,7 +738,10 @@ func _restore_checkpoint(config: ConfigFile, apply_inventory: Callable) -> bool:
 		player.rotation.y = float(config.get_value("world", "yaw", 0.0))
 		player.get_node("Eyes").rotation.x = 0.0
 		atmosphere.day_number = maxi(1, int(config.get_value("world", "day", 1)))
-		atmosphere.elapsed = fposmod(float(config.get_value("world", "elapsed", 0.0)), atmosphere.CYCLE_LENGTH)
+		var clock := float(config.get_value("world", "elapsed", 0.0))
+		if not config.get_value("world", "mist_cycle", false) and clock >= atmosphere.DAY_LENGTH:
+			clock += atmosphere.MIST_LENGTH
+		atmosphere.elapsed = fposmod(clock, atmosphere.CYCLE_LENGTH)
 		atmosphere._apply()
 		player.reset_physics_interpolation()
 	_finish_relocation(state)

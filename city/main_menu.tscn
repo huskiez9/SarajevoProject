@@ -1,6 +1,6 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3 uid="uid://cmx31l3dptacn"]
 
-[ext_resource type="PackedScene" path="res://city/metric_city.tscn" id="1_city"]
+[ext_resource type="PackedScene" uid="uid://duib7u12imsbj" path="res://city/metric_city.tscn" id="1_city"]
 
-[node name="Sarajevo" instance=ExtResource("1_city")]
+[node name="Sarajevo" unique_id=73033187 instance=ExtResource("1_city")]
 start_in_menu = true

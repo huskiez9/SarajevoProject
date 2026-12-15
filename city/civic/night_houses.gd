@@ -3,6 +3,7 @@ extends Node3D
 signal caught_by_guard(location: String)
 
 const Art := preload("res://city/art.gd")
+const MarketUpgrades := preload("res://city/civic/market_upgrades.gd")
 const Inventory := preload("res://city/ui/inventory.gd")
 const Gear := preload("res://city/player_gear.gd")
 const Sprites := preload("res://city/ui/tool_sprites.gd")
@@ -22,10 +23,16 @@ const MARKET_DISTRICT_CENTERS := [
 const MARKET_DOORS_PER_DISTRICT := 4
 const MARKET_DISTRICT_REACH := 750.0
 const CACHE_COUNT := 3
+const ACTIVE_HOUSE_PHASES := 7
+const LOCK_CLICK := preload("res://city/audio/lock_click.wav")
+const MARKET_SALE := preload("res://city/audio/market_sale.wav")
+const JAIL_LATCH := preload("res://city/audio/jail_latch.wav")
 const HOLD_TIME := 1.65
 const LANDMARK_HOLD_TIME := 2.8
 const PATROL_RADIUS := 32.0
 const STREET_PATROL_RADIUS := 65.0
+const STREET_PATROL_SPACING := 132.0
+const PATROL_RETRY_MS := 1600
 const REACH := 2.35
 const MOSQUE := "Baščaršijska džamija"
 const MOSQUE_ENTRANCE := [149.0, 49.52, -116.6, PI]
@@ -36,11 +43,16 @@ var transition: HeistTransition
 var grounded_heists: Dictionary = {}
 var guards: Dictionary[int, LandmarkGuard] = {}
 var indoor_guards: Array[LandmarkGuard] = []
-var failed_routes: Dictionary = {}
+var failed_routes: Dictionary[int, int] = {}
 var patrol_refresh := 0.0
+var street_patrols: Array[Dictionary] = []
+var patrol_stop_count := -1
 var caught := false
 var guard_warning := false
 var guard_chasing := false
+var guard_investigating := false
+var street_lighting: Node
+var pending_noises := PackedVector4Array()
 var previous_camera_environment: Environment
 var inventory: Inventory
 var gear: Gear
@@ -57,10 +69,12 @@ var props: Array[Node3D] = []
 var loot_points: Array[Vector3] = []
 var held_time := 0.0
 var was_down := false
+var interaction_audio := AudioStreamPlayer.new()
 var door_light: OmniLight3D
 var door_light_enabled := true
 var street_markers_active := false
 var market_night := 0
+var market_upgrade_requested := ""
 var market_districts: Array[PackedInt32Array] = []
 var market_sites: Dictionary[int, bool] = {}
 var market_floor: ShaderMaterial
@@ -68,6 +82,10 @@ var market_sweep: ShaderMaterial
 
 
 func _ready() -> void:
+	add_child(interaction_audio)
+	player.noise_emitted.connect(_hear_player_noise)
+	inventory.changed.connect(_apply_market_upgrades)
+	_apply_market_upgrades()
 	var floor_ring := QuadMesh.new()
 	floor_ring.size = Vector2(1.78, 1.78)
 	var glow := ShaderMaterial.new()
@@ -210,6 +228,40 @@ func lootable_positions(center: Vector2, radius: float, limit := -1) -> PackedVe
 	return points
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo or not _can_trade():
+		return
+	if event.physical_keycode == KEY_7:
+		market_upgrade_requested = MarketUpgrades.FELT_SOLES
+	elif event.physical_keycode == KEY_8:
+		market_upgrade_requested = MarketUpgrades.TUNED_PICKS
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+func _can_trade() -> bool:
+	return enabled and not caught and not transitioning and entered < 0 and atmosphere.is_night() \
+		and market_sites.has(active)
+
+
+func market_offer() -> String:
+	if not _can_trade():
+		return ""
+	return _offer(MarketUpgrades.FELT_SOLES, "7") + "   ·   " + _offer(MarketUpgrades.TUNED_PICKS, "8")
+
+
+func _offer(id: String, key: String) -> String:
+	var offer: Dictionary = MarketUpgrades.OFFERS[id]
+	if inventory.upgrades.has(id):
+		return "%s · Owned" % offer.name
+	return "%s  %s %d KM" % [key, offer.name, offer.price]
+
+
+func _apply_market_upgrades() -> void:
+	player.footfall_scale = MarketUpgrades.QUIET_FOOTFALL_SCALE if inventory.upgrades.has(MarketUpgrades.FELT_SOLES) else 1.0
+
+
 func _physics_process(delta: float) -> void:
 	if not enabled or transitioning or caught:
 		return
@@ -224,9 +276,20 @@ func _physics_process(delta: float) -> void:
 		_update_patrols(delta)
 		if not caught:
 			_update_street(down, delta, pressed)
+	market_upgrade_requested = ""
+	pending_noises.clear()
 	if not caught and guard_warning:
-		var warning := "Guard chasing · Shift  Run" if guard_chasing else "Guard watching · C  Toggle Sneak"
+		var warning := "Guard watching · C  Toggle Sneak"
+		if guard_chasing:
+			warning = "Guard chasing · Shift  Run"
+		elif guard_investigating:
+			warning = "Guard investigating noise · Keep quiet"
 		prompt = warning if prompt.is_empty() else prompt + "   ·   " + warning
+
+
+func _hear_player_noise(origin: Vector3, radius: float) -> void:
+	if enabled and not transitioning and not caught and atmosphere.is_night():
+		pending_noises.append(Vector4(origin.x, origin.y, origin.z, radius))
 
 
 func blocks_market() -> bool:
@@ -263,7 +326,7 @@ func _eligible(index: int) -> bool:
 		return atmosphere.is_night() and _job_index(index) >= next_job()
 	if _is_mosque(index):
 		return atmosphere.is_night()
-	if not atmosphere.is_night() or posmod(index * 13 + int(atmosphere.day_number) * 7, 11) >= 4:
+	if not atmosphere.is_night() or posmod(index * 13 + int(atmosphere.day_number) * 7, 11) >= ACTIVE_HOUSE_PHASES:
 		return false
 	for cache in CACHE_COUNT:
 		if not inventory.claimed.has(_loot_id(index, cache)):
@@ -340,6 +403,8 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 
 
 func _trade_at_market(pressed: bool) -> void:
+	if not market_upgrade_requested.is_empty():
+		_buy_market_upgrade(market_upgrade_requested)
 	var payout := inventory.stolen_value()
 	if payout <= 0:
 		prompt = "Black market · No stolen goods"
@@ -348,9 +413,24 @@ func _trade_at_market(pressed: bool) -> void:
 	if pressed:
 		var sold := inventory.sell_stolen()
 		if sold > 0:
+			_play_interaction(MARKET_SALE, -14.0)
 			gear.message = "Sold stolen goods · +%d KM" % sold
 		elif sold < 0:
 			gear.message = "Could not save the sale. You still have your goods."
+
+
+func _buy_market_upgrade(id: String) -> void:
+	var offer: Dictionary = MarketUpgrades.OFFERS[id]
+	match inventory.buy_upgrade(id):
+		Inventory.Purchase.BOUGHT:
+			_play_interaction(MARKET_SALE, -18.0)
+			gear.message = "Bought %s · %s" % [offer.name, offer.benefit]
+		Inventory.Purchase.TOO_EXPENSIVE:
+			gear.message = "%s costs %d KM" % [offer.name, offer.price]
+		Inventory.Purchase.ALREADY_OWNED:
+			gear.message = "%s already fitted" % offer.name
+		_:
+			gear.message = "Could not save the purchase"
 
 
 func _pick_lock(down: bool, delta: float, duration: float, location: String) -> bool:
@@ -358,17 +438,33 @@ func _pick_lock(down: bool, delta: float, duration: float, location: String) -> 
 		held_time = 0.0
 		prompt = "Equip lockpick · " + location
 		return false
+	if inventory.upgrades.has(MarketUpgrades.TUNED_PICKS):
+		duration *= MarketUpgrades.QUICK_LOCK_SCALE
 	prompt = "Hold E  Pick lock · " + location
 	if not down:
 		return false
 	held_time += delta
 	prompt = "Picking lock  %d%%" % mini(99, roundi(held_time / duration * 100.0))
-	return held_time >= duration
+	if held_time >= duration:
+		_play_interaction(LOCK_CLICK, -13.0)
+		return true
+	return false
+
+
+func play_jail_latch() -> void:
+	_play_interaction(JAIL_LATCH, -13.0)
+
+
+func _play_interaction(sound: AudioStream, volume: float) -> void:
+	interaction_audio.stream = sound
+	interaction_audio.volume_db = volume
+	interaction_audio.play()
 
 
 func _update_patrols(delta: float) -> void:
 	guard_warning = false
 	guard_chasing = false
+	guard_investigating = false
 	if not atmosphere.is_night():
 		if not guards.is_empty():
 			_clear_guards()
@@ -385,6 +481,7 @@ func _update_patrols(delta: float) -> void:
 func _update_indoor_patrols(delta: float) -> void:
 	guard_warning = false
 	guard_chasing = false
+	guard_investigating = false
 	var night: bool = atmosphere.is_night()
 	for guard in indoor_guards:
 		guard.visible = night
@@ -395,10 +492,20 @@ func _update_indoor_patrols(delta: float) -> void:
 func _check_guard(guard: LandmarkGuard, delta: float) -> bool:
 	var can_catch: bool = player.ground_available and not player.flying and player.tram_car < 0
 	var sees := can_catch and guard.sees_player()
-	guard.suspicion = minf(1.0, guard.suspicion + delta / 1.15) if sees else maxf(0.0, guard.suspicion - delta * 2.6)
+	if not sees:
+		for noise in pending_noises:
+			guard.consider_sound(Vector3(noise.x, noise.y, noise.z), noise.w)
+	if sees:
+		var visibility := 1.0
+		if entered < 0 and is_instance_valid(street_lighting):
+			visibility = guard.visibility_multiplier(street_lighting.player_in_lamplight)
+		guard.suspicion = minf(1.0, guard.suspicion + delta * visibility / 1.15)
+	else:
+		guard.suspicion = maxf(0.0, guard.suspicion - delta * 2.6)
 	guard.advance(delta, sees)
-	guard_warning = guard_warning or guard.suspicion > .16
-	guard_chasing = guard_chasing or (sees and not guard.return_trail.is_empty())
+	guard_investigating = guard_investigating or guard.investigation_time > 0.0
+	guard_warning = guard_warning or guard.suspicion > .16 or guard_investigating
+	guard_chasing = guard_chasing or (sees and guard.suspicion > .18 and not guard.return_trail.is_empty())
 	if not can_catch or not guard.touches_player():
 		return false
 	caught = true
@@ -423,19 +530,62 @@ func _refresh_patrols() -> void:
 	var tram: Node = player.tram
 	if not is_instance_valid(tram):
 		return
-	for stop: int in tram.stops.size():
-		var index := markers.size() + stop
-		var station: Dictionary = tram.stops[stop]
-		var center: Vector3 = station.position
+	if patrol_stop_count != tram.stops.size():
+		_build_street_patrols(tram)
+	for patrol_index: int in street_patrols.size():
+		var index := markers.size() + patrol_index
+		var patrol: Dictionary = street_patrols[patrol_index]
+		var center: Vector3 = patrol.center
 		var point := Vector2(center.x, center.z)
 		if not _needs_patrol(index, point.distance_squared_to(street), STREET_PATROL_RADIUS):
 			continue
-		var tangent: Vector3 = tram.stop_view(stop, 4.0) - tram.stop_view(stop, -4.0)
-		tangent.y = 0.0
-		if tangent.is_zero_approx():
-			continue
-		var route := LandmarkGuard.make_street_path(center, tangent.normalized(), player)
-		_spawn_patrol(index, route, station.name)
+		var route := LandmarkGuard.make_street_path(center, patrol.tangent, player, patrol.along_tracks)
+		_spawn_patrol(index, route, patrol.location)
+
+
+func _build_street_patrols(tram: Node) -> void:
+	for index in range(markers.size(), markers.size() + street_patrols.size()):
+		if guards.has(index):
+			guards[index].queue_free()
+			guards.erase(index)
+		failed_routes.erase(index)
+	street_patrols.clear()
+	patrol_stop_count = tram.stops.size()
+	var public_points := PackedVector2Array()
+	for stop: int in patrol_stop_count:
+		var station: Dictionary = tram.stops[stop]
+		var center: Vector3 = station.position
+		public_points.append(Vector2(center.x, center.z))
+		_add_street_patrol(tram, stop, 0.0, center, station.name, false)
+	# Work outward between stops on the same public corridor. The returning
+	# tram track samples the same streets, so suppress nearby duplicates.
+	for stop: int in patrol_stop_count:
+		var station: Dictionary = tram.stops[stop]
+		var next: Dictionary = tram.stops[(stop + 1) % patrol_stop_count]
+		var gap := fposmod(float(next.progress) - float(station.progress), tram.length)
+		var segments := maxi(1, roundi(gap / STREET_PATROL_SPACING))
+		for segment in range(1, segments):
+			var offset := gap * segment / segments
+			var center: Vector3 = tram.stop_view(stop, offset)
+			var point := Vector2(center.x, center.z)
+			var crowded := false
+			for other in public_points:
+				if point.distance_squared_to(other) < 86.0 ** 2:
+					crowded = true
+					break
+			if crowded:
+				continue
+			public_points.append(point)
+			_add_street_patrol(tram, stop, offset, center, station.name, true)
+
+
+func _add_street_patrol(tram: Node, stop: int, offset: float, center: Vector3,
+		location: String, along_tracks: bool) -> void:
+	var tangent: Vector3 = tram.stop_view(stop, offset + 4.0) - tram.stop_view(stop, offset - 4.0)
+	tangent.y = 0.0
+	if not tangent.is_zero_approx():
+		street_patrols.append({"center": center, "tangent": tangent.normalized(),
+			"location": location, "along_tracks": along_tracks})
 
 
 func _needs_patrol(index: int, distance: float, radius: float) -> bool:
@@ -445,12 +595,13 @@ func _needs_patrol(index: int, distance: float, radius: float) -> bool:
 			guards.erase(index)
 		failed_routes.erase(index)
 		return false
-	return not guards.has(index) and not failed_routes.has(index)
+	return not guards.has(index) and Time.get_ticks_msec() >= failed_routes.get(index, 0)
 
 
 func _spawn_patrol(index: int, route: PackedVector3Array, location: String) -> void:
 	if route.is_empty():
-		failed_routes[index] = true
+		# The next streamed tile may not have collision on the first pass.
+		failed_routes[index] = Time.get_ticks_msec() + PATROL_RETRY_MS
 		return
 	# Pick the far end so a patrol doesn't appear directly on top of the player.
 	if index >= markers.size() and route[0].distance_squared_to(player.global_position) < route[-1].distance_squared_to(player.global_position):
@@ -482,9 +633,11 @@ func retry_after_capture() -> void:
 	caught = false
 	guard_warning = false
 	guard_chasing = false
+	guard_investigating = false
 	active = -1
 	held_time = 0.0
 	was_down = false
+	pending_noises.clear()
 	_clear_guards()
 
 
@@ -525,6 +678,8 @@ func _begin_heist(index: int) -> void:
 	if not atmosphere.is_night() or transitioning or caught or _job_index(index) != next_job():
 		return
 	transitioning = true
+	pending_noises.clear()
+	player.reset_stealth_motion()
 	player.velocity = Vector3.ZERO
 	player.set_physics_process(false)
 	player.set_process_unhandled_input(false)
@@ -554,6 +709,8 @@ func _enter(index: int) -> void:
 		exit_position = markers[index].global_position + Vector3.UP*.06
 	exit_yaw = player.rotation.y
 	_hide_markers()
+	pending_noises.clear()
+	player.reset_stealth_motion()
 	gear.set_indoor(true)
 	room = Node3D.new()
 	room.position = Vector3(exit_position.x, 900.0, exit_position.z)
@@ -594,6 +751,8 @@ func _leave() -> void:
 	player.velocity = Vector3.ZERO
 	player.rotation.y = exit_yaw
 	player.reset_physics_interpolation()
+	pending_noises.clear()
+	player.reset_stealth_motion()
 	gear.set_indoor(false)
 	indoor_guards.clear()
 	room.queue_free()

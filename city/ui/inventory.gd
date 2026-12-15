@@ -2,11 +2,12 @@ extends RefCounted
 
 signal changed
 
-enum Purchase { BOUGHT, TOO_EXPENSIVE, SAVE_FAILED }
+enum Purchase { BOUGHT, TOO_EXPENSIVE, SAVE_FAILED, ALREADY_OWNED }
 
 const SAVE_PATH := "user://inventory.cfg"
 const STARTING_CASH := 32
 const SLOT_COUNT := 3
+const MarketUpgrades := preload("res://city/civic/market_upgrades.gd")
 const Heists := preload("res://city/civic/landmark_heists.gd")
 const HouseLoot := preload("res://city/civic/house_loot.gd")
 const Sprites := preload("res://city/ui/tool_sprites.gd")
@@ -14,10 +15,12 @@ const Sprites := preload("res://city/ui/tool_sprites.gd")
 var saves_directory := "user://saves"
 var working_path := SAVE_PATH
 var cash := STARTING_CASH
+var detained := false
 var items: Dictionary[String, int] = {}
 var slots := PackedStringArray(Sprites.START_TOOLS)
 var claimed: Dictionary[String, bool] = {}
 var stolen: Dictionary[String, int] = {}
+var upgrades: Dictionary[String, bool] = {}
 var scored_night := 0
 var night_score := 0
 var previous_night_score := 0
@@ -33,6 +36,7 @@ func load_values() -> void:
 func _apply_values(config: ConfigFile) -> void:
 	items.clear()
 	claimed.clear()
+	detained = config.get_value("inventory", "detained", false) == true
 	slots = PackedStringArray(Sprites.START_TOOLS)
 	for tool: String in Sprites.START_TOOLS:
 		items[tool] = 1
@@ -77,6 +81,12 @@ func _apply_values(config: ConfigFile) -> void:
 	night_score = maxi(0, int(config.get_value("inventory", "night_score", legacy_score)))
 	previous_night_score = maxi(0, int(config.get_value("inventory", "previous_night_score", 0)))
 	current_day = maxi(1, int(config.get_value("inventory", "current_day", legacy_night + 1)))
+	upgrades.clear()
+	var saved_upgrades: Variant = config.get_value("inventory", "upgrades", {})
+	if saved_upgrades is Dictionary:
+		for id: String in MarketUpgrades.OFFERS:
+			if saved_upgrades.get(id, false) == true:
+				upgrades[id] = true
 	changed.emit()
 
 
@@ -107,6 +117,48 @@ func buy(item: String, price: int) -> Purchase:
 		return Purchase.SAVE_FAILED
 	cash -= price
 	items = next_items
+	changed.emit()
+	return Purchase.BOUGHT
+
+
+func begin_detention() -> bool:
+	if detained:
+		return true
+	var config := _inventory_config(cash, items, slots, claimed)
+	config.set_value("inventory", "detained", true)
+	if not _write_config(config, working_path):
+		return false
+	detained = true
+	return true
+
+
+func confiscate_cash() -> bool:
+	var config := _inventory_config(0, items, slots, claimed)
+	config.set_value("inventory", "detained", false)
+	if not _write_config(config, working_path):
+		return false
+	cash = 0
+	detained = false
+	changed.emit()
+	return true
+
+
+func buy_upgrade(id: String) -> Purchase:
+	if not MarketUpgrades.OFFERS.has(id):
+		return Purchase.SAVE_FAILED
+	if upgrades.has(id):
+		return Purchase.ALREADY_OWNED
+	var price: int = MarketUpgrades.OFFERS[id].price
+	if cash < price:
+		return Purchase.TOO_EXPENSIVE
+	var next := upgrades.duplicate()
+	next[id] = true
+	var config := _inventory_config(cash - price, items, slots, claimed)
+	config.set_value("inventory", "upgrades", next)
+	if not _write_config(config, working_path):
+		return Purchase.SAVE_FAILED
+	cash -= price
+	upgrades = next
 	changed.emit()
 	return Purchase.BOUGHT
 
@@ -280,10 +332,12 @@ func _inventory_config(balance: int, contents: Dictionary, assigned: PackedStrin
 		collected: Dictionary) -> ConfigFile:
 	var config := ConfigFile.new()
 	config.set_value("inventory", "cash", balance)
+	config.set_value("inventory", "detained", detained)
 	config.set_value("inventory", "items", contents)
 	config.set_value("inventory", "slots", assigned)
 	config.set_value("inventory", "starter_tools_initialized", true)
 	config.set_value("inventory", "claimed", collected)
+	config.set_value("inventory", "upgrades", upgrades)
 	config.set_value("inventory", "stolen", stolen)
 	config.set_value("inventory", "scored_night", scored_night)
 	config.set_value("inventory", "night_score", night_score)

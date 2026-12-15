@@ -11,7 +11,11 @@ const BEAM_SLICES := 16
 const BEAM_BANDS := 4
 const CHASE_SPEED := 5.1
 const CHASE_LEASH := 14.0
+const INVESTIGATION_SPEED := 2.4
+const INVESTIGATION_LIMIT := 5.0
+const SEARCH_TIME := 1.5
 const CONTACT_SIZE := Vector3(.54, 1.74, .44)
+const BUILDING_LAYER := 8
 
 var player: CharacterBody3D
 var patrol_location := ""
@@ -22,6 +26,10 @@ var step := 1
 var direction := 1
 var pause := FIRST_PAUSE
 var suspicion := 0.0
+var investigation_target := Vector3.ZERO
+var investigation_time := 0.0
+var investigation_power := 0.0
+var search_heading := Vector3.ZERO
 var clock := 0.0
 var facing := Vector3.FORWARD
 var return_trail := PackedVector3Array()
@@ -88,16 +96,21 @@ func _animate(delta: float, walking: bool) -> void:
 	var face := facing.dot(view)
 	var row := 1 if face > .61 else (2 if face < -.61 else 0)
 	sprite.frame = row*4 + (int(clock*7.8)%4 if walking else 1)
-	sprite.flip_h = row == 0 and facing.cross(view).y < 0
+	sprite.flip_h = row == 0 and facing.cross(view).y > 0
 
 
 func advance(delta: float, sees: bool) -> void:
 	if sees:
+		investigation_time = 0.0
+		investigation_power = 0.0
+		search_heading = Vector3.ZERO
 		# Give the player a short warning before leaving the patrol route.
 		var moved := false
 		if suspicion > .18:
 			moved = _pursue(delta)
 		_animate(delta, moved)
+	elif investigation_time > 0.0:
+		_animate(delta, _investigate(delta))
 	elif not return_trail.is_empty():
 		# Retrace verified ground so a retreat never cuts through walls or across drops.
 		var travel := SPEED * delta
@@ -117,13 +130,55 @@ func advance(delta: float, sees: bool) -> void:
 	_update_flashlight(delta)
 
 
-func _pursue(delta: float) -> bool:
-	var offset := player.global_position - global_position
-	offset.y = 0.0
-	if offset.length() <= .04:
+func consider_sound(origin: Vector3, radius: float) -> bool:
+	var offset := origin - global_position
+	var distance := offset.length()
+	if distance >= radius or absf(offset.y) > 3.0:
 		return false
-	facing = offset.normalized()
-	var next := global_position + facing * minf(offset.length() - .04, CHASE_SPEED * delta)
+	var space := get_world_3d().direct_space_state
+	var excluded: Array[RID] = [player.get_rid()]
+	var carry := 1.0
+	for height: float in [.43, 1.15]:
+		var ear := global_position + Vector3.UP * 1.53
+		var source := origin + Vector3.UP * height
+		if not space.intersect_ray(PhysicsRayQueryParameters3D.create(ear, source, 1, excluded)).is_empty():
+			carry -= .5
+	var strength := radius * carry - distance
+	if strength <= 0.0 or (investigation_time > 0.0 and strength + .8 < investigation_power):
+		return false
+	investigation_target = origin
+	investigation_time = INVESTIGATION_LIMIT
+	investigation_power = strength
+	search_heading = Vector3.ZERO
+	return true
+
+
+func _investigate(delta: float) -> bool:
+	investigation_time = maxf(0.0, investigation_time - delta)
+	investigation_power = move_toward(investigation_power, 0.0, delta * 1.8)
+	if not search_heading.is_zero_approx():
+		var angle := sin((1.0 - investigation_time / SEARCH_TIME) * TAU) * .55
+		facing = search_heading.rotated(Vector3.UP, angle)
+		return false
+	if _move_off_route(investigation_target, INVESTIGATION_SPEED, delta, .48):
+		return true
+	search_heading = facing
+	investigation_time = minf(investigation_time, SEARCH_TIME)
+	return false
+
+
+func _pursue(delta: float) -> bool:
+	return _move_off_route(player.global_position, CHASE_SPEED, delta, .04)
+
+
+func _move_off_route(target: Vector3, speed: float, delta: float, stop_distance: float) -> bool:
+	var offset := target - global_position
+	offset.y = 0.0
+	var distance := offset.length()
+	if distance <= stop_distance + .002:
+		return false
+	facing = offset / distance
+	var next := global_position + facing * minf(distance - stop_distance, speed * delta)
 	if not return_trail.is_empty() and next.distance_to(return_trail[0]) > CHASE_LEASH:
 		return false
 	var space := get_world_3d().direct_space_state
@@ -184,7 +239,8 @@ func _update_flashlight(delta: float) -> void:
 			for vertex: int in [left, right, right + 1, left, right + 1, left + 1]:
 				var column := vertex / (BEAM_BANDS + 1)
 				var rim := column == 0 or column == BEAM_SLICES or vertex % (BEAM_BANDS + 1) == BEAM_BANDS
-				beam.surface_set_color(Color(.98, .70, .32, .42 if rim else .16))
+				var core := absf(float(column) / BEAM_SLICES - .5) <= .25
+				beam.surface_set_color(Color(.98, .70, .32, .42 if rim else (.29 if core else .12)))
 				beam.surface_add_vertex(samples[vertex])
 	beam.surface_end()
 
@@ -202,6 +258,14 @@ func sees_player() -> bool:
 		return false
 	var ray := PhysicsRayQueryParameters3D.create(eyes,target,1,[player.get_rid()])
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+
+
+func visibility_multiplier(in_lamplight: bool) -> float:
+	var offset := player.global_position - global_position
+	var horizontal := Vector3(offset.x, 0.0, offset.z)
+	if offset.length_squared() < 2.5 ** 2 or facing.dot(horizontal.normalized()) >= .90:
+		return 1.0
+	return 1.35 if in_lamplight else .40
 
 
 func touches_player() -> bool:
@@ -235,7 +299,7 @@ static func make_path(marker: Node3D, player_body: CharacterBody3D) -> PackedVec
 			# A clear patrol on its own can still be on the far side of a wall.
 			var approach := _sample_route(space, entrance.lerp(center, .5), outward,
 				distance * .5, 7, player_body.get_rid())
-			if not _fits_route(approach, player_body):
+			if not _fits_route(approach, player_body, false):
 				continue
 			for width: float in [4.8, 3.5, 2.25]:
 				var route := _sample_route(space, center, axis, width, 7, player_body.get_rid())
@@ -244,24 +308,47 @@ static func make_path(marker: Node3D, player_body: CharacterBody3D) -> PackedVec
 	return PackedVector3Array()
 
 
-static func _fits_route(route: PackedVector3Array, player_body: CharacterBody3D) -> bool:
+static func _fits_route(route: PackedVector3Array, player_body: CharacterBody3D, outdoor := true) -> bool:
 	if route.is_empty():
 		return false
-	for point in route:
-		if not player_body._can_fit_at(point + Vector3.UP * .09):
+	for index in route.size():
+		if not _fits_patrol_point(route[index], player_body, outdoor):
+			return false
+		if index > 0 and outdoor and not _open_sky(route[index - 1].lerp(route[index], .5), player_body):
 			return false
 	return true
 
 
-static func make_street_path(center: Vector3, tangent: Vector3, player_body: CharacterBody3D) -> PackedVector3Array:
+static func _fits_patrol_point(point: Vector3, player_body: CharacterBody3D, outdoor: bool) -> bool:
+	if not player_body._can_fit_at(point + Vector3.UP * .09):
+		return false
+	return not outdoor or _open_sky(point, player_body)
+
+
+static func _open_sky(point: Vector3, player_body: CharacterBody3D) -> bool:
+	# Baked terrain continues through building shells, so a good floor hit alone
+	# does not tell us whether a patrol point is in a street or inside a house.
+	var up := PhysicsRayQueryParameters3D.create(point + Vector3.UP * .08,
+		point + Vector3.UP * 200.0, BUILDING_LAYER, [player_body.get_rid()])
+	up.hit_back_faces = true
+	up.hit_from_inside = true
+	return player_body.get_world_3d().direct_space_state.intersect_ray(up).is_empty()
+
+
+static func make_street_path(center: Vector3, tangent: Vector3, player_body: CharacterBody3D,
+		along_tracks := false) -> PackedVector3Array:
 	var space := player_body.get_world_3d().direct_space_state
 	var side := tangent.cross(Vector3.UP)
+	var offsets := [2.5, -2.5, 5.0, -5.0, 0.0]
+	if along_tracks:
+		# Offsets are from the center of the tram line for the added street routes.
+		offsets = [8.5, -8.5, 6.5, -6.5, 11.0, -11.0, 4.5, -4.5]
 	for half_length: float in [20.0, 13.0, 7.5]:
-		for side_offset: float in [2.5, -2.5, 5.0, -5.0, 0.0]:
+		for side_offset: float in offsets:
 			for angle: float in [0.0, .20, -.20]:
 				var route := _sample_route(space, center + side * side_offset,
 					tangent.rotated(Vector3.UP, angle), half_length, 13, player_body.get_rid())
-				if not route.is_empty():
+				if _fits_route(route, player_body):
 					return route
 	return PackedVector3Array()
 

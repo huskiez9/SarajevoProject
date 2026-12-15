@@ -1,5 +1,7 @@
 extends CharacterBody3D
 
+signal noise_emitted(origin: Vector3, radius: float)
+
 const WALK_SPEED := 4.2
 const SNEAK_SPEED := 2.05
 const RUN_SPEED := 6.5
@@ -7,6 +9,14 @@ const JUMP_SPEED := 4.0
 const FLY_SPEED := 25.0
 const FAST_FLY_SPEED := 100.0
 const MOUSE_SENSITIVITY := 0.0025
+const SNEAK_NOISE := 2.4
+const WALK_NOISE := 6.0
+const RUN_NOISE := 11.0
+const PEBBLE_NOISE := 12.5
+const PEBBLE_COOLDOWN := 1.3
+const FOOTSTEP := preload("res://city/audio/street_footstep.wav")
+const LANDING := preload("res://city/audio/street_landing.wav")
+const PEBBLE_CLACK := preload("res://city/audio/pebble_clack.wav")
 
 @export var fall_limit := -6.0
 var river_motion: RefCounted
@@ -29,6 +39,15 @@ var sneaking := false
 var sneak_eye_drop := 0.0
 var stride_speed := 0.0
 var carries_swing_momentum := false
+var footstep_distance := 0.0
+var footfall_scale := 1.0
+var footstep_player: AudioStreamPlayer
+var pebble_player: AudioStreamPlayer3D
+var pebble: MeshInstance3D
+var pebble_velocity := Vector3.ZERO
+var pebble_life := 0.0
+var pebble_cooldown := 0.0
+var pebble_requested := false
 
 @onready var rest_eye_position: Vector3 = $Eyes.position
 @onready var rest_fov: float = $Eyes.fov
@@ -38,6 +57,28 @@ var carries_swing_momentum := false
 
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	footstep_player = AudioStreamPlayer.new()
+	add_child(footstep_player)
+	pebble_player = AudioStreamPlayer3D.new()
+	pebble_player.stream = PEBBLE_CLACK
+	pebble_player.unit_size = 4.0
+	pebble_player.max_distance = 24.0
+	pebble_player.top_level = true
+	add_child(pebble_player)
+	pebble = MeshInstance3D.new()
+	var stone := SphereMesh.new()
+	stone.radius = .035
+	stone.height = .053
+	stone.radial_segments = 5
+	stone.rings = 3
+	var stone_material := StandardMaterial3D.new()
+	stone_material.albedo_color = Color("#8a8171")
+	stone_material.roughness = 1.0
+	stone.material = stone_material
+	pebble.mesh = stone
+	pebble.top_level = true
+	pebble.hide()
+	add_child(pebble)
 
 func _process(delta: float) -> void:
 	var blend := 1.0 - exp(-delta * 9.0)
@@ -53,6 +94,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		if event.physical_keycode == KEY_C and not flying and tram_car < 0:
 			sneaking = not sneaking
+			get_viewport().set_input_as_handled()
+			return
+		if event.physical_keycode == KEY_G and not flying and tram_car < 0:
+			pebble_requested = true
 			get_viewport().set_input_as_handled()
 			return
 		if event.physical_keycode == KEY_F and not flying and tram_car < 0:
@@ -79,6 +124,12 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	stride_speed = 0.0
 	sprinting = false
+	pebble_cooldown = maxf(0.0, pebble_cooldown - delta)
+	_advance_pebble(delta)
+	if pebble_requested:
+		pebble_requested = false
+		if ground_available and is_on_floor() and not flying and tram_car < 0:
+			_throw_pebble()
 	if not ground_available:
 		velocity = Vector3.ZERO
 		return
@@ -110,6 +161,7 @@ func _physics_process(delta: float) -> void:
 	if position.y < fall_limit:
 		carries_swing_momentum = false
 		position = spawn
+		reset_stealth_motion()
 		velocity = Vector3.ZERO
 		reset_physics_interpolation()
 		return
@@ -135,14 +187,91 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity.x = direction.x * speed
 		velocity.z = direction.z * speed
+	var impact_speed := maxf(0.0, -velocity.y)
 	move_and_slide()
 	if is_on_floor():
 		carries_swing_momentum = false
 		var actual := get_real_velocity()
 		stride_speed = Vector2(actual.x, actual.z).length()
 		sprinting = speed == RUN_SPEED and stride_speed > WALK_SPEED
+	_update_footsteps(delta, was_grounded, impact_speed)
 	if was_grounded and is_on_wall() and not direction.is_zero_approx() and velocity.y <= 0.0:
 		_step_over_curb(direction * speed * delta)
+
+func _update_footsteps(delta: float, was_grounded: bool, impact_speed: float) -> void:
+	if not is_on_floor():
+		footstep_distance = 0.0
+		return
+	if not was_grounded and impact_speed > 3.0:
+		footstep_distance = 0.0
+		var intensity := smoothstep(3.0, 10.0, impact_speed)
+		_play_footfall(LANDING, lerpf(5.5, 12.0, intensity), lerpf(-19.0, -8.0, intensity))
+		return
+	if stride_speed < .3:
+		footstep_distance = 0.0
+		return
+	footstep_distance += stride_speed * delta
+	var spacing := .95 if sneaking else (1.65 if sprinting else 1.36)
+	if footstep_distance < spacing:
+		return
+	footstep_distance -= spacing
+	var radius := SNEAK_NOISE if sneaking else (RUN_NOISE if sprinting else WALK_NOISE)
+	_play_footfall(FOOTSTEP, radius, -30.0 if sneaking else (-14.0 if sprinting else -21.0))
+
+
+func _play_footfall(sound: AudioStream, radius: float, volume: float) -> void:
+	footstep_player.stream = sound
+	footstep_player.volume_db = volume + linear_to_db(footfall_scale)
+	footstep_player.pitch_scale = randf_range(.90, 1.10)
+	footstep_player.play()
+	noise_emitted.emit(global_position, radius * footfall_scale)
+
+
+func _throw_pebble() -> bool:
+	if pebble_cooldown > 0.0 or pebble_life > 0.0:
+		return false
+	var aim := -eyes.global_basis.z
+	aim.y = clampf(aim.y, -.48, .38)
+	pebble.global_position = eyes.global_position - Vector3.UP * .19
+	pebble_velocity = aim.normalized() * 11.5 + Vector3.UP * 1.0
+	pebble_cooldown = PEBBLE_COOLDOWN
+	pebble_life = 1.8
+	pebble.show()
+	return true
+
+
+func _advance_pebble(delta: float) -> void:
+	if pebble_life <= 0.0:
+		return
+	pebble_life -= delta
+	pebble_velocity += get_gravity() * delta
+	var from := pebble.global_position
+	var destination := from + pebble_velocity * delta
+	var query := PhysicsRayQueryParameters3D.create(from, destination, collision_mask | 2, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty():
+		var position_at_impact: Vector3 = hit.position + hit.normal * .075
+		pebble.hide()
+		pebble_life = 0.0
+		pebble_player.global_position = position_at_impact
+		pebble_player.volume_db = -9.0
+		pebble_player.pitch_scale = randf_range(.90, 1.12)
+		pebble_player.play()
+		var radius := 4.0 if (hit.collider.collision_layer & 2) != 0 else PEBBLE_NOISE
+		noise_emitted.emit(position_at_impact, radius)
+	elif pebble_life <= 0.0:
+		pebble.hide()
+	else:
+		pebble.global_position = destination
+
+
+func reset_stealth_motion() -> void:
+	footstep_distance = 0.0
+	pebble_requested = false
+	pebble_life = 0.0
+	pebble.hide()
+	pebble_player.stop()
+
 
 func _update_tram() -> bool:
 	if not is_instance_valid(tram):
@@ -243,6 +372,7 @@ func _flight_landing() -> Vector3:
 	return landing if _can_fit_at(landing) else takeoff_position
 
 func land_fast_travel(location: Vector3) -> void:
+	reset_stealth_motion()
 	sneaking = false
 	flying = false
 	flight_toggle_requested = false

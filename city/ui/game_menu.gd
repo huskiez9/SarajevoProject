@@ -6,6 +6,7 @@ signal render_distance_changed(meters: int)
 const HudSettings := preload("res://city/ui/hud_settings.gd")
 const Inventory := preload("res://city/ui/inventory.gd")
 const InventoryPanel := preload("res://city/ui/inventory_panel.gd")
+const Custody := preload("res://city/civic/custody_cell.gd")
 const ContextHud := preload("res://city/ui/context_hud.gd")
 const Market := preload("res://city/civic/market.gd")
 const NightHouses := preload("res://city/civic/night_houses.gd")
@@ -18,10 +19,10 @@ const SIGNAL := MenuArt.BRASS
 const FRAME := MenuArt.INK
 const FARE := 5
 const TITLE_FOCUS := Vector3(-173, 79, -102)
-const TITLE_ORBIT_RADIUS := 780.0
+const TITLE_ORBIT_RADIUS := 640.0
 const TITLE_ORBIT_SPEED := TAU / 105.0
 
-enum Screen { PLAY, TITLE, PAUSE, SETTINGS, MAP, INVENTORY, SHOP, TICKETS, SAVES, CAUGHT }
+enum Screen { PLAY, TITLE, PAUSE, SETTINGS, MAP, INVENTORY, SHOP, TICKETS, SAVES, CAUGHT, CUSTODY }
 
 var player: CharacterBody3D
 var atmosphere: Node
@@ -30,6 +31,7 @@ var minimap: Minimap
 var hotbar: Control
 var title_camera: Camera3D
 var title_angle := -.70
+var title_lookout: TextureRect
 var render_distance_save := Timer.new()
 var start_in_menu := false
 
@@ -48,7 +50,11 @@ var menu_sebilj: MenuSebilj
 var panel_layout: MarginContainer
 var card: PanelContainer
 var content: VBoxContainer
-var restart_after_capture: Callable
+var enter_custody: Callable
+var release_custody: Callable
+var custody_remaining := 0.0
+var custody_clock: Label
+var custody_status: Label
 var captured_at := ""
 var travel_sites: Array
 var near_ticket_stop: Callable
@@ -80,8 +86,10 @@ func _ready() -> void:
 	houses.caught_by_guard.connect(_caught, CONNECT_DEFERRED)
 	attribution = hud.get_node("Attribution")
 	var title_environment := atmosphere.environment.duplicate() as Environment
-	title_environment.fog_density = .00044
+	title_environment.fog_density = .00062
+	title_environment.fog_light_color = Color("#7b8889")
 	title_environment.fog_sky_affect = .14
+	title_environment.adjustment_saturation = .78
 	title_camera.environment = title_environment
 	_build_frame()
 	_build_travel_panel()
@@ -96,9 +104,16 @@ func _ready() -> void:
 	wipe.hide()
 	get_viewport().size_changed.connect(_apply_hud_sizes)
 	_show_screen(Screen.TITLE if start_in_menu else Screen.PLAY)
+	if inventory.detained:
+		_caught.call_deferred("")
 
 
 func _process(delta: float) -> void:
+	if screen == Screen.CUSTODY and not traveling and not wipe.visible and custody_remaining > 0.0:
+		custody_remaining = maxf(0.0, custody_remaining - delta)
+		_update_custody_clock()
+		if custody_remaining <= 0.0:
+			_request_custody_release()
 	if title_camera.current:
 		title_angle = fposmod(title_angle + delta * TITLE_ORBIT_SPEED, TAU)
 		_pose_title_camera()
@@ -106,9 +121,22 @@ func _process(delta: float) -> void:
 
 func _pose_title_camera() -> void:
 	var orbit := Vector3(cos(title_angle), 0.0, sin(title_angle))
-	title_camera.position = TITLE_FOCUS + orbit * TITLE_ORBIT_RADIUS + Vector3.UP * 365.0
+	title_camera.position = TITLE_FOCUS + orbit * TITLE_ORBIT_RADIUS + Vector3.UP * 262.0
 	var tangent := orbit.cross(Vector3.UP)
-	title_camera.look_at(TITLE_FOCUS - tangent * 134.0)
+	title_camera.look_at(TITLE_FOCUS - tangent * 101.0)
+	if title_lookout.visible:
+		_place_title_lookout()
+
+
+func _place_title_lookout() -> void:
+	var viewport_size := get_viewport_rect().size
+	var portrait_height := viewport_size.y * .80
+	var portrait_width := portrait_height * title_lookout.texture.get_width() / title_lookout.texture.get_height()
+	var drift := sin(title_angle) * minf(26.0, viewport_size.x * .020)
+	title_lookout.size = Vector2(portrait_width, portrait_height)
+	title_lookout.position = Vector2(viewport_size.x * .84 - portrait_width * .5 + drift,
+		viewport_size.y - portrait_height * .86)
+
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -118,6 +146,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	var key: Key = event.keycode if event.keycode != 0 else event.physical_keycode
+	if screen == Screen.CUSTODY:
+		if key == KEY_SPACE or key == KEY_ENTER:
+			_request_custody_release()
+		get_viewport().set_input_as_handled()
+		return
 	if key == KEY_M and screen in [Screen.PLAY, Screen.MAP]:
 		_navigate(Screen.MAP if screen == Screen.PLAY else Screen.PLAY)
 	elif key == KEY_T and screen == Screen.PLAY and near_ticket_stop.call():
@@ -200,30 +233,47 @@ func _draw_menu_wipe() -> void:
 
 
 func _caught(location: String) -> void:
-	captured_at = location
-	_show_screen(Screen.CAUGHT)
-
-
-func _retry_capture() -> void:
-	if wipe.visible or traveling:
+	if screen in [Screen.CAUGHT, Screen.CUSTODY]:
 		return
-	_wipe_to(_restart_after_capture, true)
+	captured_at = location
+	inventory.begin_detention()
+	_show_screen(Screen.CAUGHT)
+	_wipe_to(_start_custody, false)
 
 
-func _restart_after_capture() -> void:
+func _start_custody() -> void:
+	enter_custody.call()
+	custody_remaining = atmosphere.CYCLE_LENGTH
+	_show_screen(Screen.CUSTODY)
+
+
+func _request_custody_release() -> void:
+	if screen != Screen.CUSTODY or traveling or wipe.visible:
+		return
 	traveling = true
-	var stop: String = await restart_after_capture.call()
-	_show_screen(Screen.PLAY)
+	_wipe_to(_finish_custody, true)
+
+
+func _finish_custody() -> void:
+	var released: bool = await release_custody.call()
 	traveling = false
-	if not stop.is_empty():
-		context.show_notice("Dropped off near %s tram stop" % stop, 5.0)
+	if released:
+		_show_screen(Screen.PLAY)
+		context.show_notice("Released at Policijska stanica Centar · Cash confiscated", 6.0)
+	else:
+		custody_status.text = "Release could not be saved. Press Space to retry."
+
+
+func _update_custody_clock() -> void:
+	var minutes_left := ceili(custody_remaining * 1440.0 / atmosphere.CYCLE_LENGTH)
+	custody_clock.text = "%02d h %02d min remaining" % [floori(minutes_left / 60.0), minutes_left % 60]
 
 
 func _show_screen(next: Screen) -> void:
 	var entering_city := title_camera.current and next == Screen.PLAY
 	screen = next
 	var title_view := screen == Screen.TITLE or (screen == Screen.SETTINGS and settings_return == Screen.TITLE) 		or (screen == Screen.SAVES and saves_return == Screen.TITLE)
-	atmosphere.running = not title_view
+	atmosphere.running = not title_view and screen not in [Screen.CAUGHT, Screen.CUSTODY]
 	var expanded := screen == Screen.MAP
 	var playing := screen == Screen.PLAY
 	houses.enabled = playing
@@ -232,7 +282,7 @@ func _show_screen(next: Screen) -> void:
 	var in_settings := screen == Screen.SETTINGS
 	var showing_items := screen in [Screen.INVENTORY, Screen.SHOP]
 	var tickets := screen == Screen.TICKETS
-	var showing_menu := screen in [Screen.TITLE, Screen.PAUSE, Screen.SETTINGS, Screen.SAVES, Screen.CAUGHT] or showing_items
+	var showing_menu := screen in [Screen.TITLE, Screen.PAUSE, Screen.SETTINGS, Screen.SAVES, Screen.CAUGHT, Screen.CUSTODY] or showing_items
 	get_tree().paused = expanded or tickets or showing_items or screen in [Screen.PAUSE, Screen.SAVES, Screen.CAUGHT] or (in_settings and not title_view)
 	player.set_physics_process(not title_view)
 	player.set_process_unhandled_input(not title_view)
@@ -241,7 +291,7 @@ func _show_screen(next: Screen) -> void:
 		title_camera.make_current()
 	else:
 		player.get_node("Eyes").make_current()
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if playing else Input.MOUSE_MODE_VISIBLE
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if playing or screen == Screen.CUSTODY else Input.MOUSE_MODE_VISIBLE
 	hud.visible = playing or expanded or in_settings
 	context.visible = playing or in_settings
 	_update_hotbar()
@@ -254,14 +304,17 @@ func _show_screen(next: Screen) -> void:
 		travel_status.text = ""
 		travel_fare.text = "%d KM per ride   ·   %d KM available" % [FARE, inventory.cash]
 	shade.visible = showing_menu or tickets
+	title_lookout.visible = screen == Screen.TITLE and title_lookout.texture != null
+	if title_lookout.visible:
+		_place_title_lookout()
 	var pause := screen == Screen.PAUSE
 	menu_sebilj.anchor_left = .04 if pause else (.69 if showing_items or tickets else .60)
 	menu_sebilj.anchor_right = .47 if pause else .985
 	menu_sebilj.modulate.a = .58 if pause else 1.0
-	menu_sebilj.visible = shade.visible and screen != Screen.TITLE
+	menu_sebilj.visible = shade.visible and screen not in [Screen.TITLE, Screen.CAUGHT, Screen.CUSTODY]
 	shade.queue_redraw()
 	card.size_flags_horizontal = Control.SIZE_FILL if showing_items else Control.SIZE_SHRINK_BEGIN
-	card.add_theme_stylebox_override("panel", _settings_card() if in_settings or showing_items or screen == Screen.SAVES else StyleBoxEmpty.new())
+	card.add_theme_stylebox_override("panel", _settings_card() if in_settings or showing_items or screen in [Screen.SAVES, Screen.CUSTODY] else StyleBoxEmpty.new())
 	panel_layout.visible = showing_menu
 	inventory_panel = null
 	if showing_menu:
@@ -386,6 +439,17 @@ func _build_frame() -> void:
 	add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+	title_lookout = TextureRect.new()
+	title_lookout.name = "TitleLookout"
+	if ResourceLoader.exists("res://city/ui/title_lookout.png"):
+		title_lookout.texture = load("res://city/ui/title_lookout.png")
+	title_lookout.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	title_lookout.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	title_lookout.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	title_lookout.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_lookout.hide()
+	add_child(title_lookout)
+
 	menu_sebilj = MenuSebilj.new()
 	add_child(menu_sebilj)
 	menu_sebilj.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -415,15 +479,19 @@ func _draw_menu_backdrop() -> void:
 	var w := shade.size.x
 	var h := shade.size.y
 	var seam := maxf(w*.48, 420.0)
+	if screen == Screen.CUSTODY:
+		shade.draw_rect(Rect2(Vector2.ZERO, shade.size), Color(MenuArt.INK, .16))
+		return
 	if screen == Screen.TITLE:
-		shade.draw_rect(Rect2(Vector2.ZERO, shade.size), Color(MenuArt.INK, .11))
-		shade.draw_colored_polygon(PackedVector2Array([
-			Vector2.ZERO, Vector2(seam+h*.19,0), Vector2(seam-h*.11,h), Vector2(0,h)
-		]), Color(MenuArt.INK, .96))
-		shade.draw_colored_polygon(PackedVector2Array([
-			Vector2(seam+h*.19,0),Vector2(seam+h*.19+9,0),
-			Vector2(seam-h*.11+9,h),Vector2(seam-h*.11,h)
-		]), MenuArt.ORANGE)
+		var upper := Vector2(maxf(seam + h * .06, w * .54), 0)
+		var lower := Vector2(seam - h * .05, h)
+		var slate := Color("#263134")
+		var dark := Color("#141c20")
+		shade.draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(w, 0), Vector2(w, h), Vector2(0, h)]),
+			PackedColorArray([Color(slate, .12), Color(slate, .10), Color(dark, .76), Color(dark, .25)]))
+		shade.draw_polygon(PackedVector2Array([Vector2.ZERO, upper, lower, Vector2(0, h)]),
+			PackedColorArray([Color(slate, .95), Color(slate, .85), dark, dark]))
+		shade.draw_line(upper, lower, Color(MenuArt.BRASS, .62), 1.5, true)
 		return
 	if screen == Screen.PAUSE:
 		var top := Vector2(seam+h*.19,0)
@@ -473,11 +541,24 @@ func _build_screen() -> void:
 		_button("Settings", func() -> void: _open_settings(Screen.TITLE))
 		_button("Quit game", func() -> void: get_tree().quit())
 	elif screen == Screen.CAUGHT:
-		_heading("Game over", 52)
-		var caught_label := Label.new()
-		caught_label.text = "Caught near " + captured_at
-		content.add_child(caught_label)
-		_button("Continue from the outskirts", _retry_capture).grab_focus()
+		_heading("Detained", 52)
+		if not captured_at.is_empty():
+			var caught_label := Label.new()
+			caught_label.text = "Caught near " + captured_at
+			content.add_child(caught_label)
+	elif screen == Screen.CUSTODY:
+		_heading("One day in custody", 35)
+		var station := Label.new()
+		station.text = Custody.STATION + " · " + Custody.ADDRESS
+		content.add_child(station)
+		custody_clock = Label.new()
+		custody_clock.add_theme_color_override("font_color", MenuArt.BRASS)
+		content.add_child(custody_clock)
+		_update_custody_clock()
+		_button("Space  ·  Serve sentence now", _request_custody_release)
+		custody_status = Label.new()
+		custody_status.text = "Cash confiscated on release"
+		content.add_child(custody_status)
 	elif screen == Screen.PAUSE:
 		_heading("Paused", 55)
 		_button("Resume", func() -> void: _navigate(Screen.PLAY)).grab_focus()
@@ -486,7 +567,7 @@ func _build_screen() -> void:
 		if start_in_menu:
 			_button("Main menu", _return_to_title)
 		var keys := Label.new()
-		keys.text = "WASD Walk   Shift Run   C Toggle Sneak   Space Jump / Swim\n/ Flight   Q / E Down / Up\nI Inventory   M Map\n1–3 Tools   Click Use"
+		keys.text = "WASD Walk   Shift Run   C Toggle Sneak   Space Jump / Swim\n/ Flight   Q / E Down / Up\nI Inventory   M Map   G Toss pebble\nR Cut nearby street lamp\n1–3 Tools   Click Use"
 		keys.add_theme_font_size_override("font_size", 11)
 		content.add_child(keys)
 	elif screen == Screen.SAVES:
@@ -734,8 +815,8 @@ func _settings_card() -> StyleBoxFlat:
 func _menu_theme() -> Theme:
 	var result := Theme.new()
 	var type := SystemFont.new()
-	type.font_names = PackedStringArray(["Avenir Next", "DejaVu Sans", "Arial"])
-	type.font_weight = 650
+	type.font_names = PackedStringArray(["Avenir Next Condensed", "Trebuchet MS", "Liberation Sans", "DejaVu Sans"])
+	type.font_weight = 600
 	result.default_font = type
 	result.default_font_size = 15
 	result.set_color("font_color", "Label", PAPER)

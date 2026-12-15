@@ -8,10 +8,12 @@ const EDGE := Color("#9f9479")
 var hud_scale := 1.0
 var preview := false
 var action := ""
+var market_offer := ""
 var notice := ""
 var notice_time := 0.0
 var location := ""
 var aiming := false
+var exposure := -1
 
 
 func _ready() -> void:
@@ -28,6 +30,18 @@ func _process(delta: float) -> void:
 func set_action(value: String) -> void:
 	if value != action:
 		action = value
+		queue_redraw()
+
+
+func set_market_offer(value: String) -> void:
+	if value != market_offer:
+		market_offer = value
+		queue_redraw()
+
+
+func set_exposure(value: int) -> void:
+	if value != exposure:
+		exposure = value
 		queue_redraw()
 
 
@@ -61,6 +75,17 @@ func _draw() -> void:
 	if preview:
 		_draw_chip("E  Browse market stall", 116.0, 1.0, true)
 		return
+	if exposure >= 0:
+		var tint := Color("#edbb7d") if exposure == 1 else Color("#a9c2bc")
+		var position := Vector2(25.0, size.y - 60.0 * hud_scale)
+		var radius := 4.0 * hud_scale
+		var font_size := roundi(13.0 * hud_scale)
+		var label := "Lamplight" if exposure == 1 else "Shadow"
+		var width := FONT.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		draw_rect(Rect2(position - Vector2(10, 11) * hud_scale, Vector2(width + 34.0 * hud_scale, 23.0 * hud_scale)), BACKGROUND)
+		draw_circle(position, radius, tint)
+		draw_string(FONT, position + Vector2(13.0 * hud_scale, 4.0 * hud_scale), label,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, tint)
 	if aiming:
 		var center := size * .5
 		for direction in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
@@ -68,8 +93,11 @@ func _draw() -> void:
 			draw_line(center + direction * 4.0, center + direction * 8.0, PAPER, 1.0)
 	if not action.is_empty():
 		_draw_chip(action, 116.0, 1.0, true)
+	if not market_offer.is_empty():
+		_draw_chip(market_offer, 150.0, 1.0, true)
 	if notice_time > 0.0 and not notice.is_empty():
-		_draw_chip(notice, 116.0 if action.is_empty() else 150.0, minf(notice_time * 2.0, 1.0), false)
+		var notice_bottom := 184.0 if not market_offer.is_empty() else (116.0 if action.is_empty() else 150.0)
+		_draw_chip(notice, notice_bottom, minf(notice_time * 2.0, 1.0), false)
 
 
 func _draw_chip(text: String, bottom: float, opacity: float, interaction: bool) -> void:

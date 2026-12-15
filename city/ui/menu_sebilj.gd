@@ -21,7 +21,7 @@ func _ready() -> void:
 
 	var environment := Environment.new()
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#ccd9f0")
+	environment.ambient_light_color = Color("#becac3")
 	environment.ambient_light_energy = .72
 	var world := WorldEnvironment.new()
 	world.environment = environment
@@ -29,7 +29,7 @@ func _ready() -> void:
 
 	var key := DirectionalLight3D.new()
 	key.light_energy = 1.20
-	key.light_color = Color("#fff2d8")
+	key.light_color = Color("#eee0c8")
 	key.rotation_degrees = Vector3(-44,-30,0)
 	studio.add_child(key)
 

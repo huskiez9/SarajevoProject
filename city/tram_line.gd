@@ -1,5 +1,6 @@
 extends Node3D
 
+const Custody := preload("res://city/civic/custody_cell.gd")
 const Art := preload("res://city/art.gd")
 const RAILS := preload("res://city/tram_line_3.glb")
 const WALK_LAYER := 1
@@ -48,6 +49,10 @@ func _ready() -> void:
 		var progress := fposmod(guide.get_closest_offset(Vector3(track[0],track[1],track[2])), length)
 		stops.append({"name": stop["name"], "progress": progress, "platform": stop["platform"],
 			"platform_y": stop.get("platform_y"), "foundation_y": stop.get("foundation_y")})
+	var station_track := guide.get_closest_offset(Custody.TRAM_TRACK)
+	var platform := Custody.TRAM_PLATFORM
+	stops.append({"name": Custody.STOP, "progress": fposmod(station_track, length),
+		"platform": [platform.x, platform.z], "platform_y": platform.y, "foundation_y": platform.y - 1.10})
 	stops.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.progress < b.progress)
 	var marker := PathFollow3D.new()
 	marker.rotation_mode = PathFollow3D.ROTATION_Y

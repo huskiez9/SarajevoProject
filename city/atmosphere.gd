@@ -4,11 +4,13 @@ signal fog_arrived
 signal day_started(day: int)
 
 const DAY_LENGTH := 180.0
+const MIST_LENGTH := 120.0
+const NIGHT_START := DAY_LENGTH + MIST_LENGTH
 const NIGHT_LENGTH := 420.0
-const CYCLE_LENGTH := DAY_LENGTH + NIGHT_LENGTH
+const CYCLE_LENGTH := NIGHT_START + NIGHT_LENGTH
 const TWILIGHT := 17.0
-const FOG_EVERY_DAYS := 3
-const FOG_EDGE := 14.0
+const MIST_RAMP := 16.0
+const MIST_CLEAR := 32.0
 const LIGHTING_STEP := 1.0 / 12.0
 
 var environment: Environment
@@ -38,49 +40,52 @@ func _process(delta: float) -> void:
 
 
 func _advance_clock(delta: float) -> void:
+	var previous := elapsed
 	elapsed += delta
-	if elapsed < CYCLE_LENGTH:
-		return
-	day_number += floori(elapsed / CYCLE_LENGTH)
-	elapsed = fposmod(elapsed, CYCLE_LENGTH)
-	day_started.emit(day_number)
-	if day_number % FOG_EVERY_DAYS == 0:
+	if elapsed >= CYCLE_LENGTH:
+		day_number += floori(elapsed / CYCLE_LENGTH)
+		elapsed = fposmod(elapsed, CYCLE_LENGTH)
+		previous = 0.0
+		day_started.emit(day_number)
+	if previous < DAY_LENGTH and is_mist():
 		fog_arrived.emit()
 
 
+func is_mist() -> bool:
+	return elapsed >= DAY_LENGTH and elapsed < NIGHT_START
+
+
 func is_night() -> bool:
-	return elapsed >= DAY_LENGTH
+	return elapsed >= NIGHT_START
 
 
 func _apply() -> void:
-	fog_amount = 0.0
-	if day_number % FOG_EVERY_DAYS == 0:
-		fog_amount = smoothstep(0.0, FOG_EDGE, elapsed) * (
-			1.0 - smoothstep(CYCLE_LENGTH - FOG_EDGE, CYCLE_LENGTH, elapsed))
-	var since_dusk := elapsed - DAY_LENGTH
+	var mist_age := elapsed - DAY_LENGTH
+	var since_dusk := elapsed - NIGHT_START
+	fog_amount = smoothstep(0.0, MIST_RAMP, mist_age) * (1.0 - smoothstep(0.0, MIST_CLEAR, since_dusk))
 	night_amount = 0.0 if since_dusk < 0.0 else (
 		smoothstep(0.0, TWILIGHT, since_dusk) *
 		(1.0 - smoothstep(NIGHT_LENGTH - TWILIGHT, NIGHT_LENGTH, since_dusk)))
-	var twilight := 4.0 * night_amount * (1.0 - night_amount)
+	var twilight := maxf(4.0 * night_amount * (1.0 - night_amount), fog_amount * .28)
 	var progress := clampf(elapsed / DAY_LENGTH, 0.0, 1.0)
 	# A broad cloud bank passes over the city between morning and late afternoon.
-	var overcast := lerpf(.82, .59, sin(progress * PI)) + fog_amount * .23
+	var overcast := lerpf(.90, .71, sin(progress * PI)) + fog_amount * .23
 	var azimuth := lerpf(-1.19, .86, progress)
 	var elevation := .17 + sin(progress * PI) * .40
 	var daylight := Vector3(sin(azimuth) * cos(elevation), sin(elevation), -cos(azimuth) * cos(elevation))
 	var moonlight := Vector3(-.4, .63, .66).normalized()
 	var direction := daylight.slerp(moonlight, night_amount)
 	sun.basis = Basis.looking_at(-direction, Vector3.UP)
-	sun.light_color = Color("#ffe7bb").lerp(Color("#9ab5d6"), night_amount).lerp(
+	sun.light_color = Color("#eadbc3").lerp(Color("#a5b4ca"), night_amount).lerp(
 		Color("#ffb87a"), twilight * .53)
 	sun.light_energy = lerpf(lerpf(1.77, .98, overcast), .13, night_amount) * lerpf(1.0, .45, fog_amount)
 
-	environment.ambient_light_color = Color("#a5b8bd").lerp(Color("#758eab"), night_amount)
-	environment.ambient_light_energy = lerpf(.50, .29, night_amount)
-	environment.adjustment_saturation = lerpf(.87, .94, night_amount) + twilight*.055
-	environment.fog_density = lerpf(.00114 + night_amount * .00042 + overcast * .00023, .043, fog_amount)
-	environment.fog_light_color = Color("#9eaaac").lerp(Color("#293e52"), night_amount).lerp(
-		Color("#a3b3ad").lerp(Color("#4c6071"), night_amount), fog_amount)
+	environment.ambient_light_color = Color("#a5afb0").lerp(Color("#838fa9"), night_amount)
+	environment.ambient_light_energy = lerpf(.48, .30, night_amount)
+	environment.adjustment_saturation = lerpf(.83, .90, night_amount) + twilight*.055
+	environment.fog_density = lerpf(.00114 + night_amount * .00042 + overcast * .00023, .012, fog_amount)
+	environment.fog_light_color = Color("#919a96").lerp(Color("#303b4b"), night_amount).lerp(
+		Color("#a2a7a0").lerp(Color("#4b5765"), night_amount), fog_amount)
 	environment.fog_sky_affect = lerpf(.27, .96, fog_amount)
 	environment.fog_height = lerpf(185.0, 112.0, fog_amount)
 	environment.fog_height_density = .004 * fog_amount

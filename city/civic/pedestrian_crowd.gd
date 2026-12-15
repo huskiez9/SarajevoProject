@@ -1,5 +1,9 @@
 extends Node3D
 
+const WALK_FRAMES := 4
+const DIRECTION_ROWS := 4
+const BLINK_LENGTH := .11
+const BLINK_DISTANCE := 12.0
 const ART := preload("res://city/civic/pedestrians.png")
 const STREET_LAMPS := preload("res://city/civic/street_lamps.json")
 const CELL_SIZE := 48.0
@@ -10,6 +14,7 @@ const NEIGHBORHOOD_DENSITY := 1
 const AVENUE_DENSITY := 3
 const PARK_DENSITY := 4
 const PLAZA_DENSITY := 5
+const TOURIST_DENSITY := 6
 const HEIGHTS := [1.59, 1.70, 1.67, 1.84, 1.80, 1.59, 1.72, 1.24, 1.70, 1.76]
 const WALK_SPEEDS := [.79, .86, 1.20, 1.34, 1.14, 1.31, 1.40, 1.27, 1.13, 1.22]
 # Public gathering places on the playable map, centered on the pavement.
@@ -37,6 +42,32 @@ const PARK_CLEARINGS := [
 	Vector3(-6087.75, 14.55, 1108.16), # Spomen park
 ]
 
+# Pavement and promenade anchors on the playable map, in walking order.
+const TOURIST_PATHS := [
+	# Titova and Ferhadija by Vječna vatra.
+	[Vector3(-760, 51.5, -102), Vector3(-692, 51.3, -91),
+		Vector3(-614, 51.3, -82), Vector3(-560, 52.0, -74), Vector3(-494, 52.0, -66)],
+	# Obala Kulina bana by Vijećnica and the old-town riverfront.
+	[Vector3(-65, 47.9, 50), Vector3(35, 49.3, 25), Vector3(142, 49.0, -7),
+		Vector3(237, 49.1, -35), Vector3(321, 50.1, -61), Vector3(395, 49.4, -74)],
+	# Presidency frontage and its approach toward Veliki Park.
+	[Vector3(-1365, 43.3, -100), Vector3(-1304, 44.7, -83),
+		Vector3(-1256, 49.6, -64), Vector3(-1195, 48.3, -65), Vector3(-1134, 48.0, -64)],
+	# Tešanjska by Avaz Twist Tower and the railway station approach.
+	[Vector3(-2395, 38.0, -281), Vector3(-2323, 36.0, -300),
+		Vector3(-2242, 46.0, -328), Vector3(-2205, 52.0, -345), Vector3(-2160, 55.0, -362)],
+	# North-bank walk from the museum district along Vilsonovo šetalište.
+	[Vector3(-1575, 40.8, 372), Vector3(-1640, 39.3, 407), Vector3(-1740, 38.2, 447),
+		Vector3(-1850, 36.8, 465), Vector3(-1970, 36.5, 475), Vector3(-2090, 34.0, 470),
+		Vector3(-2205, 33.9, 448), Vector3(-2320, 33.0, 435), Vector3(-2420, 32.5, 434)],
+	# Academy of Fine Arts riverfront and west toward Skenderija.
+	[Vector3(-806, 44.3, 163), Vector3(-936, 43.0, 165),
+		Vector3(-1060, 41.3, 168), Vector3(-1194, 39.0, 192)],
+	# Avaz and station approach from the north.
+	[Vector3(-2250, 42.0, -405), Vector3(-2245, 46.0, -365),
+		Vector3(-2240, 46.0, -330), Vector3(-2246, 44.0, -298)],
+]
+
 class Pedestrian extends Node3D:
 	var sprite := Sprite3D.new()
 	var style: int
@@ -45,6 +76,7 @@ class Pedestrian extends Node3D:
 	var waypoint := 0
 	var rest := 0.0
 	var stride := 0.0
+	var blink_timer := 0.0
 	var facing := Vector3.FORWARD
 	var speed := 1.0
 
@@ -69,16 +101,21 @@ func _ready() -> void:
 	for clearing: Vector3 in PARK_CLEARINGS:
 		_register_open_space(clearing, PARK_DENSITY)
 	for path: Array in PARK_PATHS:
-		for index in range(1, path.size()):
-			var first: Vector3 = path[index - 1]
-			var last: Vector3 = path[index]
-			var side := (last - first).cross(Vector3.UP).normalized()
-			var length := first.distance_to(last)
-			var samples := maxi(1, ceili(length / 4.0))
-			for sample in samples + 1:
-				var at := first.lerp(last, float(sample) / samples)
-				for offset in [-3.0, 0.0, 3.0]:
-					_register_seed(at + side * offset, PARK_DENSITY)
+		_register_walkway(path, PARK_DENSITY, 4.0, [-3.0, 0.0, 3.0])
+	for path: Array in TOURIST_PATHS:
+		_register_walkway(path, TOURIST_DENSITY, 7.0, [-4.0, 0.0, 4.0])
+
+
+func _register_walkway(path: Array, density: int, spacing: float, offsets: Array) -> void:
+	for index in range(1, path.size()):
+		var first: Vector3 = path[index - 1]
+		var last: Vector3 = path[index]
+		var side := (last - first).cross(Vector3.UP).normalized()
+		var samples := maxi(1, ceili(first.distance_to(last) / spacing))
+		for sample in samples + 1:
+			var at := first.lerp(last, float(sample) / samples)
+			for offset: float in offsets:
+				_register_seed(at + side * offset, density)
 
 
 func _register_avenues() -> void:
@@ -196,11 +233,12 @@ func _populate() -> void:
 		for index in attempts:
 			var choices := public_points if not public_points.is_empty() and index < attempts * .67 else anchors
 			var anchor := choices[rng.randi_range(0, choices.size() - 1)]
-			var point := anchor + Vector3(rng.randf_range(-3.0, 3.0), 0, rng.randf_range(-3.0, 3.0))
+			var spread := 1.6 if quota == TOURIST_DENSITY else 3.0
+			var point := anchor + Vector3(rng.randf_range(-spread, spread), 0, rng.randf_range(-spread, spread))
 			var distance := here.distance_squared_to(Vector2(point.x, point.z))
 			if distance < 4.5 ** 2 or distance > SPAWN_RADIUS ** 2:
 				continue
-			var ground := _ground(space, point, excluded, 1.9)
+			var ground := _ground(space, point, excluded, 4.0 if quota == TOURIST_DENSITY else 1.9)
 			if ground == Vector3.INF or not _has_room(space, ground, excluded):
 				continue
 			var occupied := false
@@ -234,14 +272,15 @@ func _spawn(point: Vector3, style: int) -> Pedestrian:
 	pedestrian.rest = rng.randf_range(.1, 1.9)
 	var sprite := pedestrian.sprite
 	sprite.texture = ART
-	sprite.hframes = 4
-	sprite.vframes = 3 * HEIGHTS.size()
+	sprite.hframes = WALK_FRAMES * 2
+	sprite.vframes = DIRECTION_ROWS * HEIGHTS.size()
 	sprite.pixel_size = HEIGHTS[style] / 169.5
 	sprite.position.y = sprite.pixel_size * 88.0
 	sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-	sprite.frame = style * 12 + 5
+	pedestrian.blink_timer = rng.randf_range(1.1, 5.0)
+	sprite.frame_coords = Vector2i(1, style * DIRECTION_ROWS + 2)
 	pedestrian.add_child(sprite)
 	add_child(pedestrian)
 	return pedestrian
@@ -275,10 +314,20 @@ func _walk(pedestrian: Pedestrian, camera: Vector3, delta: float) -> void:
 	var view := camera - pedestrian.global_position
 	view.y = 0.0
 	view = view.normalized()
-	var facing_dot := pedestrian.facing.dot(view)
-	var row := 1 if facing_dot > .60 else (2 if facing_dot < -.60 else 0)
-	pedestrian.sprite.frame = pedestrian.style * 12 + row * 4 + (int(pedestrian.stride * 6.0) % 4 if walking else 1)
-	pedestrian.sprite.flip_h = row == 0 and pedestrian.facing.cross(view).y < 0.0
+	if not view.is_zero_approx():
+		var facing_dot := pedestrian.facing.dot(view)
+		var right := Vector3.UP.cross(view)
+		var side := pedestrian.facing.dot(right)
+		var direction := 0 if side >= 0.0 else 1
+		if absf(facing_dot) >= absf(side):
+			direction = 2 if facing_dot >= 0.0 else 3
+		pedestrian.blink_timer -= delta
+		if pedestrian.blink_timer <= 0.0:
+			pedestrian.blink_timer = rng.randf_range(2.2, 5.6)
+		var frame := int(pedestrian.stride * 6.0) % WALK_FRAMES if walking else 1
+		if pedestrian.blink_timer < BLINK_LENGTH and camera.distance_squared_to(pedestrian.global_position) <= BLINK_DISTANCE ** 2:
+			frame += WALK_FRAMES
+		pedestrian.sprite.frame_coords = Vector2i(frame, pedestrian.style * DIRECTION_ROWS + direction)
 
 
 func _choose_path(pedestrian: Pedestrian) -> void:
