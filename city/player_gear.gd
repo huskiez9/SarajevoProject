@@ -2,6 +2,7 @@ extends Node3D
 
 signal appearance_changed
 
+const GRAPPLE_CONTACT := preload("res://city/audio/grapple_contact.wav")
 const Sprites := preload("res://city/ui/tool_sprites.gd")
 const BUILDING_LAYER := 8
 const REACH := 40.0
@@ -33,9 +34,16 @@ var climbing := false
 var overhead_climbing := false
 var rope_length := 0.0
 var message := ""
+var anchor_audio := AudioStreamPlayer3D.new()
 
 func _ready() -> void:
 	eyes = player.get_node("Eyes") as Camera3D
+	anchor_audio.stream = GRAPPLE_CONTACT
+	anchor_audio.volume_db = -15.0
+	anchor_audio.unit_size = 6.0
+	anchor_audio.max_distance = 31.0
+	anchor_audio.top_level = true
+	add_child(anchor_audio)
 	lamp = SpotLight3D.new()
 	lamp.spot_range = 27.0
 	lamp.spot_angle = 27.0
@@ -126,6 +134,9 @@ func _physics_process(delta: float) -> void:
 		if travel >= 1.0:
 			rope_length = maxf(2.0, _harness_position().distance_to(top))
 			message = "Rope attached"
+			anchor_audio.global_position = top
+			anchor_audio.play()
+			player.noise_emitted.emit(top, 5.5)
 	else:
 		if not climbing and player.is_on_floor() and not player.flying and player.tram_car < 0:
 			bottom = player.global_position + Vector3.UP * .20

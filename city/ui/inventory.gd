@@ -163,6 +163,19 @@ func buy_upgrade(id: String) -> Purchase:
 	return Purchase.BOUGHT
 
 
+func earn_cash(id: String, amount: int) -> bool:
+	if amount <= 0 or claimed.has(id):
+		return false
+	var next_claims := claimed.duplicate()
+	next_claims[id] = true
+	if not _save(cash + amount, items, slots, next_claims):
+		return false
+	cash += amount
+	claimed = next_claims
+	changed.emit()
+	return true
+
+
 func pay_fare(fare: int) -> bool:
 	if fare <= 0 or cash < fare or not _save(cash - fare, items, slots, claimed):
 		return false

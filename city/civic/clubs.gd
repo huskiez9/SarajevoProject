@@ -22,5 +22,5 @@ static func district_at(point: Vector2) -> String:
 	for club in AREAS.size():
 		for polygon: Array in AREAS[club]:
 			if Geometry2D.is_point_in_polygon(point, PackedVector2Array(polygon)):
-				return NAMES[club] + " supporter district"
+				return "Željo · FK Željezničar · Grbavica" if club == 0 else "FK Sarajevo · Koševo and Ciglane"
 	return ""

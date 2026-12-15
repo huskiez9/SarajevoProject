@@ -31,14 +31,14 @@ func _draw() -> void:
 	if w < 2.0 or h < 2.0:
 		return
 	var unit := minf(w/850.0,h/500.0)
-	draw_rect(Rect2(Vector2.ZERO,size),Art.INK)
+	Art.draw_dark_panel(self, size)
 	var t := smoothstep(0.0,1.0,elapsed)
 	var at := Vector2(lerpf(w*.12,w*.87,t),lerpf(h*.71,h*.42,t))
 	draw_set_transform(at,-atan2(h*.29,w*.75),Vector2.ONE*unit)
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(-350,-18),Vector2(82,-18),Vector2(109,24),Vector2(-318,24)
-	]),Art.ORANGE)
-	draw_line(Vector2(-245,36),Vector2(52,36),Art.ICE_BLUE,5.0,true)
+	]), Art.PANEL.lightened(.06))
+	draw_line(Vector2(-245,36),Vector2(52,36),Art.BRASS,2.0,true)
 	_draw_runner()
 	draw_set_transform(Vector2.ZERO)
 	var width := w*.84

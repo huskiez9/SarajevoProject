@@ -19,6 +19,8 @@ const Civic := preload("res://city/civic/landmarks.gd")
 const PedestrianCrowd := preload("res://city/civic/pedestrian_crowd.gd")
 const StreetAnimals := preload("res://city/civic/street_animals.gd")
 const Market := preload("res://city/civic/market.gd")
+const DayDeliveries := preload("res://city/civic/day_deliveries.gd")
+const NIGHT_BELL := preload("res://city/audio/civic_night_bell.wav")
 const Minimap := preload("res://city/civic/minimap.gd")
 const GameMenu := preload("res://city/ui/game_menu.gd")
 const Hotbar := preload("res://city/civic/hotbar.gd")
@@ -66,6 +68,7 @@ var atmosphere: Atmosphere
 var street_lighting: StreetLighting
 var market: Market
 var context: ContextHud
+var deliveries: DayDeliveries
 var gear: Gear
 var houses: NightHouses
 var custody_room: Node3D
@@ -200,11 +203,26 @@ func _add_hud() -> void:
 	context = ContextHud.new()
 	context.name = "Context"
 	$Controls.add_child(context)
+	deliveries = DayDeliveries.new()
+	deliveries.name = "DayDeliveries"
+	deliveries.player = player
+	deliveries.atmosphere = atmosphere
+	deliveries.inventory = inventory
+	deliveries.notice = context.show_notice
+	add_child(deliveries)
+	var dusk_bell := AudioStreamPlayer.new()
+	dusk_bell.stream = NIGHT_BELL
+	dusk_bell.volume_db = -24.0
+	add_child(dusk_bell)
+	atmosphere.night_started.connect(func() -> void:
+		dusk_bell.play()
+		context.show_notice("Nightfall · Markets open · Rooftop caches available", 6.0))
 	atmosphere.fog_arrived.connect(func() -> void: context.show_notice("Mist rolling in · Nightfall in 2 min", 6.0))
 	var minimap := Minimap.new()
 	minimap.name = "Minimap"
 	minimap.player = player
 	minimap.houses = houses
+	minimap.deliveries = deliveries
 	$Controls.add_child(minimap)
 	var hotbar := Hotbar.new()
 	hotbar.name = "Hotbar"
@@ -300,6 +318,9 @@ func _process(delta: float) -> void:
 		activity = "District unavailable · see the Godot output"
 	if activity.is_empty():
 		activity = houses.prompt if houses.blocks_market() else market.market_prompt()
+	var courier := deliveries.prompt()
+	if not courier.is_empty() and (activity.is_empty() or courier.begins_with("Y  ")):
+		activity = courier
 	if activity.is_empty() and not houses.blocks_market():
 		activity = gear.prompt()
 	if _near_ticket_stop():

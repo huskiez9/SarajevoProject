@@ -2,6 +2,7 @@ extends Node
 
 signal fog_arrived
 signal day_started(day: int)
+signal night_started
 
 const DAY_LENGTH := 180.0
 const MIST_LENGTH := 120.0
@@ -49,6 +50,8 @@ func _advance_clock(delta: float) -> void:
 		day_started.emit(day_number)
 	if previous < DAY_LENGTH and is_mist():
 		fog_arrived.emit()
+	if previous < NIGHT_START and is_night():
+		night_started.emit()
 
 
 func is_mist() -> bool:

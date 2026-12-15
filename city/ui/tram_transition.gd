@@ -6,6 +6,7 @@ var destination := ""
 var station := ""
 var elapsed := 0.0
 var display_font := MenuArt.display_font()
+var interface_font := MenuArt.interface_font()
 
 
 func _ready() -> void:
@@ -35,7 +36,7 @@ func _draw() -> void:
 	var unit := minf(w / 840.0, h / 480.0)
 	var left := w * .08
 	var width := w - left * 2.0
-	draw_rect(Rect2(Vector2.ZERO, size), MenuArt.INK)
+	MenuArt.draw_dark_panel(self, size)
 	var progress := smoothstep(0.0, 1.35, elapsed)
 	var origin := Vector2(lerpf(-w*.19,w*.72,progress), lerpf(h*.72,h*.49,progress))
 	var car_width := minf(w*.61, 565.0*unit)
@@ -46,16 +47,16 @@ func _draw() -> void:
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(-car_width*.69,-car_height*.29), Vector2(car_width*.59,-car_height*.29),
 		Vector2(car_width*.49,car_height*.34), Vector2(-car_width*.78,car_height*.34)
-	]), MenuArt.ORANGE)
+	]), MenuArt.PANEL.lightened(.06))
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(-car_width*.58,car_height*.38), Vector2(car_width*.22,car_height*.38),
 		Vector2(car_width*.20,car_height*.43), Vector2(-car_width*.60,car_height*.43)
-	]), MenuArt.ICE_BLUE)
+	]), MenuArt.BRASS)
 	_draw_tram(car_width, car_height)
 	draw_set_transform(Vector2.ZERO)
-	_print_at("Line 3   /   5 KM", Vector2(left,h*.19), width, 19*unit, MenuArt.BRASS)
+	_print_at("Line 3   /   5 KM", Vector2(left,h*.19), width, 19*unit, MenuArt.BRASS, interface_font)
 	_print_at(destination, Vector2(left,h*.265), width, 42*unit, MenuArt.PAPER)
-	_print_at("Alight at " + station, Vector2(left,h*.84), width, 22*unit, MenuArt.PAPER)
+	_print_at("Alight at " + station, Vector2(left,h*.84), width, 22*unit, MenuArt.PAPER, interface_font)
 
 
 func _draw_tram(width: float, height: float) -> void:
@@ -75,9 +76,10 @@ func _draw_tram(width: float, height: float) -> void:
 		MenuArt.PAPER,maxf(2.0,height*.03),true)
 
 
-func _print_at(value: String, at: Vector2, width: float, height: float, tint: Color) -> void:
+func _print_at(value: String, at: Vector2, width: float, height: float, tint: Color, font: Font = null) -> void:
+	var face := font if font != null else display_font
 	var font_size := maxi(10,floori(height))
-	var measured := display_font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x
+	var measured := face.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x
 	if measured > width:
 		font_size = maxi(10,floori(font_size * width / measured))
-	draw_string(display_font, at, value, HORIZONTAL_ALIGNMENT_LEFT, width, font_size, tint)
+	draw_string(face, at, value, HORIZONTAL_ALIGNMENT_LEFT, width, font_size, tint)

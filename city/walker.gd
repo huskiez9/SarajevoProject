@@ -6,6 +6,8 @@ const WALK_SPEED := 4.2
 const SNEAK_SPEED := 2.05
 const RUN_SPEED := 6.5
 const JUMP_SPEED := 4.0
+const JUMP_BUFFER := .14
+const LEDGE_GRACE := .10
 const FLY_SPEED := 25.0
 const FAST_FLY_SPEED := 100.0
 const MOUSE_SENSITIVITY := 0.0025
@@ -38,6 +40,9 @@ var sprinting := false
 var sneaking := false
 var sneak_eye_drop := 0.0
 var stride_speed := 0.0
+var jump_buffer := 0.0
+var ledge_grace := 0.0
+var jump_held := false
 var carries_swing_momentum := false
 var footstep_distance := 0.0
 var footfall_scale := 1.0
@@ -124,6 +129,11 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	stride_speed = 0.0
 	sprinting = false
+	var jump_down := Input.is_physical_key_pressed(KEY_SPACE)
+	var jump_pressed := jump_down and not jump_held
+	jump_held = jump_down
+	jump_buffer = maxf(0.0, jump_buffer - delta)
+	ledge_grace = maxf(0.0, ledge_grace - delta)
 	pebble_cooldown = maxf(0.0, pebble_cooldown - delta)
 	_advance_pebble(delta)
 	if pebble_requested:
@@ -166,13 +176,16 @@ func _physics_process(delta: float) -> void:
 		reset_physics_interpolation()
 		return
 
-	if not is_on_floor():
+	var was_grounded := is_on_floor()
+	if was_grounded:
+		ledge_grace = LEDGE_GRACE
+	else:
 		velocity += get_gravity() * delta
-	elif Input.is_physical_key_pressed(KEY_SPACE):
-		velocity.y = JUMP_SPEED
+	if jump_pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		jump_buffer = JUMP_BUFFER
+	_consume_jump()
 
 	var speed := SNEAK_SPEED if sneaking else (RUN_SPEED if Input.is_physical_key_pressed(KEY_SHIFT) else WALK_SPEED)
-	var was_grounded := is_on_floor()
 	if (not was_grounded or velocity.y > 0.0) and is_instance_valid(gear) and gear.can_swing():
 		if was_grounded:
 			velocity.x = direction.x * speed
@@ -197,6 +210,14 @@ func _physics_process(delta: float) -> void:
 	_update_footsteps(delta, was_grounded, impact_speed)
 	if was_grounded and is_on_wall() and not direction.is_zero_approx() and velocity.y <= 0.0:
 		_step_over_curb(direction * speed * delta)
+
+func _consume_jump() -> void:
+	if jump_buffer <= 0.0 or ledge_grace <= 0.0:
+		return
+	jump_buffer = 0.0
+	ledge_grace = 0.0
+	velocity.y = JUMP_SPEED
+
 
 func _update_footsteps(delta: float, was_grounded: bool, impact_speed: float) -> void:
 	if not is_on_floor():
@@ -266,6 +287,8 @@ func _advance_pebble(delta: float) -> void:
 
 
 func reset_stealth_motion() -> void:
+	jump_buffer = 0.0
+	ledge_grace = 0.0
 	footstep_distance = 0.0
 	pebble_requested = false
 	pebble_life = 0.0
