@@ -274,7 +274,7 @@ static func _textured(source: String, tint: Color, scale: float) -> StandardMate
 	surface.albedo_texture = Art.texture_file(source)
 	surface.uv1_triplanar = true
 	surface.uv1_scale = Vector3.ONE*scale
-	surface.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	surface.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC
 	return surface
 
 

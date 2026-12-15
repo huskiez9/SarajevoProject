@@ -12,16 +12,18 @@ const BASE_SIZE := 174.0
 const FRAME := MenuArt.INK
 const GOLD := MenuArt.BRASS
 const PAPER := MenuArt.PAPER
-const MARKET_RED := Color("#ff4945")
-const LOOT_GOLD := Color("#ffe16a")
+const MARKET_RED := MenuArt.WARNING
+const LOOT_GOLD := MenuArt.BRASS
 const LOOT_RADIUS := 230.0
 const COMPACT_LOOT_LIMIT := 6
+const MAP_CREDIT := "© OpenStreetMap contributors · Modified Copernicus DEM GLO-30"
 
 var player: Node3D
 var houses: Node
 var deliveries: Node
 var expanded := false
 var map_scale := 1.0
+var redraw_wait := 0.0
 var map_display_font := MenuArt.display_font()
 
 
@@ -60,8 +62,12 @@ func _layout() -> void:
 	queue_redraw()
 
 
-func _process(_delta: float) -> void:
-	if is_visible_in_tree() and not expanded:
+func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
+	redraw_wait -= delta
+	if redraw_wait <= 0.0:
+		redraw_wait = 1.0 / (12.0 if expanded else 24.0)
 		queue_redraw()
 
 
@@ -79,16 +85,22 @@ func _draw() -> void:
 		var margin := expanded_margin()
 		var shell := Rect2(margin, (size - margin * 2.0).max(Vector2(1.0, 1.0)))
 		draw_rect(Rect2(Vector2.ZERO, size), MenuArt.INK)
-		draw_rect(shell, MenuArt.PANEL)
+		MenuArt.draw_plate(self, shell)
 		draw_colored_polygon(PackedVector2Array([
 			shell.position, shell.position + Vector2(157,0),
 			shell.position + Vector2(136,34), shell.position + Vector2(0,34)
-		]), MenuArt.ORANGE)
-		if shell.size.y < 80.0:
+		]), MenuArt.INK)
+		var credit_size := 11
+		var credit_width := FONT.get_string_size(MAP_CREDIT, HORIZONTAL_ALIGNMENT_LEFT, -1, credit_size).x
+		if credit_width > shell.size.x:
+			credit_size = maxi(8, floori(credit_size * shell.size.x / credit_width))
+		draw_string(FONT, Vector2(shell.position.x, size.y - maxf(3.0, margin.y * .20)),
+			MAP_CREDIT, HORIZONTAL_ALIGNMENT_LEFT, shell.size.x, credit_size, MenuArt.ICE_BLUE)
+		if shell.size.y < 80.0 or shell.size.x < 50.0:
 			return
 		box = Rect2(shell.position + Vector2(9, 38),
 			(shell.size - Vector2(18, 67)).max(Vector2.ONE))
-		draw_string(map_display_font, shell.position + Vector2(12, 25), "Sarajevo", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, MenuArt.INK)
+		draw_string(map_display_font, shell.position + Vector2(12, 25), "Sarajevo", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, MenuArt.PAPER)
 		var close_text := "M / Esc  Close map"
 		var close_width := FONT.get_string_size(close_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 		if shell.size.x > close_width + 140:
@@ -98,8 +110,7 @@ func _draw() -> void:
 	else:
 		var side := compact_size()
 		box = Rect2(Vector2(5, 5), Vector2(side, side))
-		draw_rect(Rect2(Vector2.ZERO, size), FRAME)
-		draw_rect(Rect2(Vector2.ONE, size - Vector2.ONE * 2), GOLD, false)
+		MenuArt.draw_plate(self, Rect2(Vector2.ZERO, size))
 	_draw_landscape(box, world_position)
 	_draw_legend(box)
 
@@ -113,7 +124,7 @@ func _draw_landscape(box: Rect2, world_position: Vector2) -> void:
 	var source_origin := (center - source_size * .5).clamp(Vector2.ZERO, atlas_size - source_size)
 	var source := Rect2(source_origin, source_size)
 	draw_rect(box, PAPER)
-	draw_texture_rect_region(MAP, box, source)
+	draw_texture_rect_region(MAP, box, source, Color("#d1d3c9"))
 	var clip := PackedVector2Array([box.position, Vector2(box.end.x, box.position.y),
 		box.end, Vector2(box.position.x, box.end.y)])
 	for club in CLUBS.AREAS.size():
@@ -134,18 +145,32 @@ func _draw_landscape(box: Rect2, world_position: Vector2) -> void:
 	_draw_player(pin)
 	draw_rect(box, GOLD, false)
 	var north := Vector2(box.end.x - 11, box.position.y + 11)
-	draw_circle(north, 8, PAPER)
-	draw_string(FONT, north + Vector2(-3, 3), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, FRAME)
+	MenuArt.draw_plate(self, Rect2(north - Vector2.ONE * 8, Vector2.ONE * 16))
+	draw_string(FONT, north + Vector2(-3, 3), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PAPER)
 
 
 func _draw_civic_targets(box: Rect2, source: Rect2) -> void:
 	if not is_instance_valid(deliveries):
 		return
+	var inset := box.grow(-10)
+	var nearest := Vector2.ZERO
+	var distance := INF
+	var here := Vector2(player.global_position.x, player.global_position.z)
 	for point: Vector2 in deliveries.map_positions():
 		var pin := _map_point(point, source, box)
-		if not box.grow(-9).has_point(pin):
-			continue
-		_draw_courier_marker(pin)
+		if inset.has_point(pin):
+			_draw_courier_marker(pin)
+		var candidate := here.distance_squared_to(point)
+		if candidate < distance:
+			distance = candidate
+			nearest = pin
+	if is_finite(distance) and not inset.has_point(nearest):
+		var edge := nearest.clamp(inset.position, inset.end)
+		_draw_courier_marker(edge)
+		var toward := edge.direction_to(nearest)
+		var wing := toward.orthogonal() * 3.0
+		var base := edge + toward * 5.0
+		draw_colored_polygon(PackedVector2Array([base + toward * 6.0, base + wing, base - wing]), MenuArt.BRASS)
 
 
 func _draw_courier_marker(at: Vector2) -> void:
@@ -186,13 +211,16 @@ func _draw_heist_target(box: Rect2, source: Rect2) -> void:
 		return
 	var heading: String = "START HERE  ·  1/10  " + job.name if starter else "NEXT HEIST  ·  %d/10  %s" % [job.index + 1, job.name]
 	if box.size.x > 420:
-		draw_string(FONT, box.position + Vector2(155, -13), heading + "  ·  Night",
+		draw_string(FONT, box.position + Vector2(155, -13), heading,
 			HORIZONTAL_ALIGNMENT_LEFT, maxf(0.0, box.size.x - 315.0), 13, tint)
 	if box.size.x >= 200.0:
 		var distance := Vector2(player.global_position.x, player.global_position.z).distance_to(job.point)
-		var guide := "After dark  ·  Bring a lockpick"
-		if not raw.is_equal_approx(target):
-			guide = "%.1f km  ·  After dark" % (distance / 1000.0)
+		var detail := "After dark"
+		if houses.next_entrance_scouted():
+			detail = "Scouted · Faster lock tonight"
+		elif houses.atmosphere.is_mist():
+			detail = "B at entrance · Scout while mist lasts"
+		var guide := detail if raw.is_equal_approx(target) else "%.1f km  ·  %s" % [distance / 1000.0, detail]
 		var label_width := minf(285.0, box.size.x - 22.0)
 		var origin := (target + Vector2(24, -24)).clamp(
 			box.position + Vector2(7, 7), box.end - Vector2(label_width + 7, 49))
@@ -201,7 +229,7 @@ func _draw_heist_target(box: Rect2, source: Rect2) -> void:
 		if label_bounds.has_point(target) or label_bounds.has_point(player_point):
 			origin.x = maxf(box.position.x + 7, target.x - label_width - 24)
 		draw_line(target, Vector2(clampf(target.x, origin.x, origin.x + label_width), origin.y + 21.0), tint, 2.0, true)
-		draw_rect(Rect2(origin, Vector2(label_width, 42)), MenuArt.INK)
+		MenuArt.draw_plate(self, Rect2(origin, Vector2(label_width, 42)))
 		draw_rect(Rect2(origin, Vector2(3, 42)), tint)
 		draw_string(FONT, origin + Vector2(10, 16), ("FIRST HEIST  ·  " if starter else "NEXT HEIST  ·  ") + job.name,
 			HORIZONTAL_ALIGNMENT_LEFT, label_width - 16, 12, MenuArt.PAPER)
@@ -225,7 +253,7 @@ func _draw_loot_overlay(box: Rect2, source: Rect2, here: Vector2, clip: PackedVe
 			var a := boundary[index]
 			var b := boundary[index + 1]
 			if inner.has_point(a) and inner.has_point(b):
-				draw_line(a, b, Color("#574023"), 3.0, true)
+				draw_line(a, b, MenuArt.INK, 3.0, true)
 				draw_line(a, b, LOOT_GOLD, 1.5, true)
 
 	var points: PackedVector2Array = houses.lootable_positions(here, LOOT_RADIUS,
@@ -250,9 +278,21 @@ func _draw_market_overlay(box: Rect2, source: Rect2, here: Vector2) -> void:
 		if candidate < distance:
 			distance = candidate
 			closest = point
-	if is_finite(distance) and not inner.has_point(closest):
-		var edge := closest.clamp(inner.position, inner.end)
+	if not is_finite(distance):
+		return
+	var edge := closest.clamp(inner.position, inner.end)
+	if not inner.has_point(closest):
 		_draw_market_marker(edge)
+	if houses.inventory.stolen.is_empty():
+		return
+	draw_arc(edge, 9.0, 0, TAU, 24, MenuArt.BRASS, 1.25, true)
+	var label := "Fence  %d m" % roundi(distance)
+	var label_width := FONT.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+	if box.size.x < label_width + 38.0:
+		return
+	var area := Rect2(box.position + Vector2(4, 4), Vector2(label_width + 12.0, 18))
+	MenuArt.draw_plate(self, area)
+	draw_string(FONT, area.position + Vector2(6, 13), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PAPER)
 
 
 func _draw_market_marker(at: Vector2) -> void:
@@ -267,7 +307,7 @@ func _draw_house_marker(at: Vector2) -> void:
 		at + Vector2(0, radius), at + Vector2(-radius, 0)])
 	draw_colored_polygon(shape, LOOT_GOLD)
 	shape.append(shape[0])
-	draw_polyline(shape, Color("#513017"), 1.6, true)
+	draw_polyline(shape, MenuArt.INK, 1.6, true)
 
 
 func _map_point(world: Vector2, source: Rect2, box: Rect2) -> Vector2:
@@ -281,14 +321,14 @@ func _draw_player(pin: Vector2) -> void:
 	var side := forward.orthogonal()
 	var marker_scale := 1.45 if expanded else 1.0
 	if expanded:
-		draw_circle(pin, 11.0, Color("#4c382cae"))
+		draw_circle(pin, 11.0, Color(MenuArt.INK, .68))
 	var arrow := PackedVector2Array([pin + forward * 8 * marker_scale,
 		pin + (-forward + side) * 4 * marker_scale,
 		pin - forward * 1.5 * marker_scale,
 		pin + (-forward - side) * 4 * marker_scale])
-	draw_colored_polygon(arrow, Color("#fff0cd"))
+	draw_colored_polygon(arrow, MenuArt.PAPER)
 	arrow.append(arrow[0])
-	draw_polyline(arrow, Color("#202728"), 1.2)
+	draw_polyline(arrow, MenuArt.INK, 1.2)
 
 
 func _draw_legend(box: Rect2) -> void:

@@ -4,6 +4,7 @@ const WALK_FRAMES := 4
 const DIRECTION_ROWS := 4
 const BLINK_LENGTH := .11
 const BLINK_DISTANCE := 12.0
+const Backpacks := preload("res://city/civic/pedestrian_backpacks.gd")
 const ART := preload("res://city/civic/pedestrians.png")
 const STREET_LAMPS := preload("res://city/civic/street_lamps.json")
 const CELL_SIZE := 48.0
@@ -71,6 +72,7 @@ const TOURIST_PATHS := [
 class Pedestrian extends Node3D:
 	var sprite := Sprite3D.new()
 	var style: int
+	var atlas_row: int
 	var home: Vector3
 	var path := PackedVector3Array()
 	var waypoint := 0
@@ -271,16 +273,21 @@ func _spawn(point: Vector3, style: int) -> Pedestrian:
 	pedestrian.speed = WALK_SPEEDS[style] * rng.randf_range(.88, 1.10)
 	pedestrian.rest = rng.randf_range(.1, 1.9)
 	var sprite := pedestrian.sprite
-	sprite.texture = ART
+	var bag_atlas := Backpacks.texture() if Backpacks.BAG_COLORS.has(style) else ART
+	var using_bag_atlas := bag_atlas != ART
+	sprite.texture = bag_atlas
 	sprite.hframes = WALK_FRAMES * 2
-	sprite.vframes = DIRECTION_ROWS * HEIGHTS.size()
+	sprite.vframes = DIRECTION_ROWS * (Backpacks.STYLES if using_bag_atlas else HEIGHTS.size())
+	pedestrian.atlas_row = (style - Backpacks.FIRST_STYLE if using_bag_atlas else style) * DIRECTION_ROWS
 	sprite.pixel_size = HEIGHTS[style] / 169.5
 	sprite.position.y = sprite.pixel_size * 88.0
 	sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	var coats := [Color("#e6ddd2"), Color("#dedfd7"), Color("#d9dadd"), Color("#e2d8cd")]
+	sprite.modulate = coats[style % coats.size()]
 	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	pedestrian.blink_timer = rng.randf_range(1.1, 5.0)
-	sprite.frame_coords = Vector2i(1, style * DIRECTION_ROWS + 2)
+	sprite.frame_coords = Vector2i(1, pedestrian.atlas_row + 2)
 	pedestrian.add_child(sprite)
 	add_child(pedestrian)
 	return pedestrian
@@ -327,7 +334,7 @@ func _walk(pedestrian: Pedestrian, camera: Vector3, delta: float) -> void:
 		var frame := int(pedestrian.stride * 6.0) % WALK_FRAMES if walking else 1
 		if pedestrian.blink_timer < BLINK_LENGTH and camera.distance_squared_to(pedestrian.global_position) <= BLINK_DISTANCE ** 2:
 			frame += WALK_FRAMES
-		pedestrian.sprite.frame_coords = Vector2i(frame, pedestrian.style * DIRECTION_ROWS + direction)
+		pedestrian.sprite.frame_coords = Vector2i(frame, pedestrian.atlas_row + direction)
 
 
 func _choose_path(pedestrian: Pedestrian) -> void:

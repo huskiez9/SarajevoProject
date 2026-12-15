@@ -1,10 +1,14 @@
 extends RefCounted
 
+const Stock := preload("res://city/civic/black_market_stock.gd")
 const FLASHLIGHT := "Flashlight"
 const GRAPPLE := "Grappling hook"
 const LOCKPICK := "Lockpick"
 const START_TOOLS := [FLASHLIGHT, GRAPPLE, LOCKPICK]
 const ATLAS := preload("res://city/ui/sprites/tools.png")
+const DEALER_ATLAS := preload("res://city/ui/sprites/black_market_gear.png")
+const DEALER_ART := [Stock.LONGLINE, Stock.WINCH, Stock.HOODED_LAMP, Stock.GLOVES,
+	Stock.SOFT_POUCH, Stock.SLING, Stock.FELT, Stock.PICKS]
 const CELL_SIZE := 192
 
 static var textures: Dictionary[String, Texture2D] = {}
@@ -12,11 +16,13 @@ static var textures: Dictionary[String, Texture2D] = {}
 
 static func texture_for(item: String) -> Texture2D:
 	var index := START_TOOLS.find(item)
-	if index < 0:
+	var dealer_index := DEALER_ART.find(item)
+	if index < 0 and dealer_index < 0:
 		return null
 	if not textures.has(item):
-		textures[item] = atlas_cell(ATLAS, index, 3)
+		textures[item] = atlas_cell(DEALER_ATLAS, dealer_index, 4) if dealer_index >= 0 else atlas_cell(ATLAS, index, 3)
 	return textures[item]
+
 
 
 static func atlas_cell(atlas: Texture2D, index: int, columns: int) -> AtlasTexture:

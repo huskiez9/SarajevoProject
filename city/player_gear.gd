@@ -2,6 +2,7 @@ extends Node3D
 
 signal appearance_changed
 
+const Stock := preload("res://city/civic/black_market_stock.gd")
 const GRAPPLE_CONTACT := preload("res://city/audio/grapple_contact.wav")
 const Sprites := preload("res://city/ui/tool_sprites.gd")
 const BUILDING_LAYER := 8
@@ -12,9 +13,9 @@ const HARNESS_HEIGHT := 1.1
 const CLIMB_SPEED := 3.6
 const CEILING_CLEARANCE := 1.92
 const HAND_OFFSET := Vector3(.29, -.30, -.44)
-const MAX_ROPE_LENGTH := 42.0
 
 var player: CharacterBody3D
+var inventory: RefCounted
 var item := ""
 var indoor := false
 var lamp_on := false
@@ -82,9 +83,9 @@ func _ready() -> void:
 
 
 func equip(value: String) -> void:
-	item = value
-	if item != Sprites.GRAPPLE and is_deployed():
+	if item != value and is_deployed():
 		_release()
+	item = value
 	_update_lamp()
 
 
@@ -95,7 +96,11 @@ func set_indoor(value: bool) -> void:
 
 
 func _update_lamp() -> void:
-	lamp.visible = lamp_on and item == Sprites.FLASHLIGHT
+	var hooded := item == Stock.HOODED_LAMP
+	lamp.visible = lamp_on and Stock.is_lamp(item)
+	lamp.spot_range = 16.0 if hooded else 27.0
+	lamp.spot_angle = 14.0 if hooded else 27.0
+	lamp.light_energy = 1.55 if hooded else 2.7
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -103,11 +108,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
-	if item == Sprites.FLASHLIGHT:
+	if Stock.is_lamp(item):
 		lamp_on = not lamp_on
 		_update_lamp()
 		appearance_changed.emit()
-	elif item == Sprites.GRAPPLE and not indoor and not player.flying and player.tram_car < 0:
+	elif Stock.is_hook(item) and not indoor and not player.flying and player.tram_car < 0:
 		pending = true
 	else:
 		return
@@ -124,7 +129,7 @@ func _physics_process(delta: float) -> void:
 	if hook_body == null:
 		return
 	if (player.flying or player.tram_car >= 0 or not is_instance_valid(hook_body.get_ref())
-			or _hand_position().distance_squared_to(top) > MAX_ROPE_LENGTH * MAX_ROPE_LENGTH):
+			or _hand_position().distance_squared_to(top) > (_hook_reach() + 2.0) ** 2):
 		_release()
 	elif travel < 1.0:
 		travel = minf(1.0, travel + delta / travel_duration)
@@ -136,7 +141,7 @@ func _physics_process(delta: float) -> void:
 			message = "Rope attached"
 			anchor_audio.global_position = top
 			anchor_audio.play()
-			player.noise_emitted.emit(top, 5.5)
+			player.noise_emitted.emit(top, 2.8 if carries(Stock.SOFT_POUCH) else 5.5)
 	else:
 		if not climbing and player.is_on_floor() and not player.flying and player.tram_car < 0:
 			bottom = player.global_position + Vector3.UP * .20
@@ -174,6 +179,38 @@ func can_swing() -> bool:
 	return rope_length > 0.0 and hook_body != null and is_instance_valid(hook_body.get_ref())
 
 
+func carries(goods: String) -> bool:
+	return inventory != null and inventory.items.has(goods)
+
+
+func _hook_reach() -> float:
+	if item == Stock.LONGLINE:
+		return 62.0
+	return 48.0 if item == Stock.WINCH else REACH
+
+
+func lamp_exposes_player() -> bool:
+	return lamp.visible and item != Stock.HOODED_LAMP
+
+
+func reel(delta: float) -> bool:
+	if not can_swing() or indoor or player.flying or player.tram_car >= 0 \
+			or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or not Input.is_physical_key_pressed(KEY_R):
+		return false
+	var target := top + wall * .74 - Vector3.UP * HARNESS_HEIGHT
+	var offset := target - player.global_position
+	var speed := 13.0 if item == Stock.WINCH else 8.5
+	var step := offset.limit_length(speed * delta)
+	climbing = false
+	overhead_climbing = false
+	player.velocity = step / maxf(delta, .001)
+	player.move_and_slide()
+	rope_length = maxf(1.2, _harness_position().distance_to(top))
+	if player.global_position.distance_squared_to(target) < .25 and wall.y > -.24:
+		_try_mantle()
+	return true
+
+
 func _throw(origin: Vector3, direction: Vector3) -> bool:
 	var hit := _anchor_hit(origin, direction)
 	if hit.is_empty() and direction.y > .08:
@@ -183,7 +220,7 @@ func _throw(origin: Vector3, direction: Vector3) -> bool:
 			if not hit.is_empty():
 				break
 	if hit.is_empty():
-		message = "Aim the hook at a higher building surface"
+		message = "Aim the hook at a building surface"
 		return false
 	hook_body = weakref(hit.collider)
 	wall = hit.normal
@@ -200,12 +237,11 @@ func _throw(origin: Vector3, direction: Vector3) -> bool:
 
 
 func _anchor_hit(origin: Vector3, direction: Vector3) -> Dictionary:
-	var ray := PhysicsRayQueryParameters3D.create(origin, origin + direction * REACH, 1, [player.get_rid()])
+	var ray := PhysicsRayQueryParameters3D.create(origin, origin + direction * _hook_reach(), 1, [player.get_rid()])
 	var hit := player.get_world_3d().direct_space_state.intersect_ray(ray)
 	if (hit.is_empty()
 			or (int(hit.collider.collision_layer) & BUILDING_LAYER) == 0
-			or hit.position.y < player.global_position.y + 2.0
-			or (hit.normal.y < -.24 and direction.y < .94)):
+			or hit.position.distance_squared_to(origin) < 1.0):
 		return {}
 	return hit
 
@@ -270,7 +306,7 @@ func climb(delta: float) -> bool:
 	var path := grip - bottom
 	var forward := float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S))
 	var progress := clampf((player.global_position - bottom).dot(path) / maxf(.001, path.length_squared()), 0.0, 1.0)
-	progress = clampf(progress + forward * CLIMB_SPEED * delta / maxf(.0316, path.length()), 0.0, 1.0)
+	progress = clampf(progress + forward * _climb_speed() * delta / maxf(.0316, path.length()), 0.0, 1.0)
 	_move_to_grip(bottom.lerp(grip, progress), delta)
 	if forward > 0.0 and progress > .94 and player.global_position.distance_squared_to(grip) < .65 and wall.y >= -.24:
 		_try_mantle()
@@ -290,9 +326,13 @@ func _climb_to_anchor(delta: float) -> void:
 		_try_mantle()
 
 
+func _climb_speed() -> float:
+	return CLIMB_SPEED * (1.42 if carries(Stock.GLOVES) else 1.0)
+
+
 func _move_to_grip(goal: Vector3, delta: float) -> void:
 	player.velocity = Vector3.ZERO
-	player.move_and_collide((goal - player.global_position).limit_length(CLIMB_SPEED * delta))
+	player.move_and_collide((goal - player.global_position).limit_length(_climb_speed() * delta))
 
 
 func _try_mantle() -> void:
@@ -312,11 +352,11 @@ func _try_mantle() -> void:
 
 func prompt() -> String:
 	if overhead_climbing or _anchor_overhead():
-		return "Hold Space  Climb   ·   Click  Release"
+		return "Space  Climb   ·   Hold R  Reel in   ·   Click  Release"
 	if can_grab():
-		return "Space + W/S  Climb   ·   Shift + Space  Swing"
-	if item == Sprites.GRAPPLE and not indoor and not player.flying:
-		return "WASD  Steer   ·   Click  Release" if can_swing() else ("Click  Cancel throw" if is_deployed() else "Click  Throw hook")
-	if item == Sprites.FLASHLIGHT:
+		return "Space + W/S  Climb   ·   Hold R  Reel in"
+	if Stock.is_hook(item) and not indoor and not player.flying:
+		return "Hold R  Reel in   ·   WASD  Steer   ·   Click  Release" if can_swing() else ("Click  Cancel throw" if is_deployed() else "Click  Throw hook")
+	if Stock.is_lamp(item):
 		return "Click  Flashlight off" if lamp_on else "Click  Flashlight on"
 	return ""

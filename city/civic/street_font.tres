@@ -2,3 +2,4 @@
 
 [resource]
 font_names = PackedStringArray("Menlo", "Consolas", "Liberation Mono")
+antialiasing = 0

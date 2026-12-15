@@ -2,13 +2,13 @@ extends Control
 
 signal slot_changed(item: String)
 
-const Sprites := preload("res://city/ui/tool_sprites.gd")
+const Stock := preload("res://city/civic/black_market_stock.gd")
 const ItemSprites := preload("res://city/ui/item_sprites.gd")
 
+const MenuArt := preload("res://city/ui/menu_art.gd")
 const FONT := preload("res://city/civic/street_font.tres")
-const FRAME := Color("#172024ed")
-const GOLD := Color("#90866b")
-const PAPER := Color("#ede4cb")
+const FRAME := MenuArt.GLASS
+const PAPER := MenuArt.PAPER
 const DRAG_STEP := 28.0
 const Inventory := preload("res://city/ui/inventory.gd")
 
@@ -67,16 +67,14 @@ func sync_equipment() -> void:
 	queue_redraw()
 
 func _draw() -> void:
-	draw_rect(Rect2(4,0,140,45), FRAME)
-	draw_rect(Rect2(5,1,138,43), GOLD, false)
+	MenuArt.draw_plate(self, Rect2(4, 0, 140, 45))
 	for i in 3:
 		var slot := Rect2(9 + i * 45, 5, 40, 35)
-		draw_rect(slot, Color("#464d48") if i == selected else Color("#283033"))
-		draw_rect(slot, PAPER if i == selected else GOLD.darkened(.35), false)
+		MenuArt.draw_plate(self, slot, 1.0, i == selected)
 		draw_string(FONT,slot.position + Vector2(4,12),str(i+1),HORIZONTAL_ALIGNMENT_LEFT,-1,11,PAPER)
 		if inventory != null and not inventory.slots[i].is_empty():
 			var item := inventory.slots[i]
-			if item == Sprites.GRAPPLE and gear.is_deployed():
+			if Stock.is_hook(item) and gear.is_deployed():
 				continue
 			var texture := ItemSprites.texture_for(item)
 			draw_texture_rect(texture, Rect2(slot.position + Vector2(10, 5), Vector2(28, 28)), false)
@@ -89,14 +87,14 @@ func _draw() -> void:
 				draw_string(FONT, corner, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, PAPER)
 	if show_held and inventory != null:
 		var item := inventory.slots[selected]
-		if item == Sprites.GRAPPLE and gear.is_deployed():
+		if Stock.is_hook(item) and gear.is_deployed():
 			return
 		var held := ItemSprites.texture_for(item)
 		if held != null:
 			var x := minf(205.0, get_viewport_rect().size.x * .21)
-			if item == Sprites.FLASHLIGHT:
+			if Stock.is_lamp(item):
 				draw_set_transform(Vector2(74.0 + x + 48.0, -3.0), .36)
-				var tint := Color.WHITE if gear.lamp_on else Color("#b5a99a")
+				var tint := Color.WHITE if gear.lamp_on else MenuArt.ICE_BLUE
 				draw_texture_rect(held, Rect2(-Vector2(62, 62), Vector2(124, 124)), false, tint)
 				draw_set_transform(Vector2.ZERO)
 			else:

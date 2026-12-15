@@ -11,6 +11,7 @@ config_version=5
 [application]
 
 config/name="Klošar Simulator 2026"
+config/version="1.0.0"
 run/main_scene="res://city/main_menu.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Godot/app_userdata/Sarajevo Game"
@@ -23,6 +24,7 @@ config/icon="res://city/ui/bandit_emblem.png"
 
 [rendering]
 
+textures/vram_compression/import_etc2_astc=true
 renderer/rendering_method.windows="gl_compatibility"
 
 [shader_globals]

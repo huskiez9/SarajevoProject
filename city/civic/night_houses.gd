@@ -3,6 +3,7 @@ extends Node3D
 signal caught_by_guard(location: String)
 
 const Art := preload("res://city/art.gd")
+const Stock := preload("res://city/civic/black_market_stock.gd")
 const MarketUpgrades := preload("res://city/civic/market_upgrades.gd")
 const Inventory := preload("res://city/ui/inventory.gd")
 const Gear := preload("res://city/player_gear.gd")
@@ -25,8 +26,9 @@ const MARKET_DISTRICT_REACH := 750.0
 const CACHE_COUNT := 3
 const ACTIVE_HOUSE_PHASES := 7
 const LOCK_CLICK := preload("res://city/audio/lock_click.wav")
-const MARKET_SALE := preload("res://city/audio/market_sale.wav")
 const JAIL_LATCH := preload("res://city/audio/jail_latch.wav")
+const SCOUT_REACH := 7.0
+const SCOUT_LOCK_SCALE := .70
 const HOLD_TIME := 1.65
 const LANDMARK_HOLD_TIME := 2.8
 const PATROL_RADIUS := 32.0
@@ -51,6 +53,7 @@ var caught := false
 var guard_warning := false
 var guard_chasing := false
 var guard_investigating := false
+var player_suspicion := 0.0
 var street_lighting: Node
 var pending_noises := PackedVector4Array()
 var previous_camera_environment: Environment
@@ -68,13 +71,15 @@ var room: Node3D
 var props: Array[Node3D] = []
 var loot_points: Array[Vector3] = []
 var held_time := 0.0
+var lock_progress := 0.0
+var scout_at := -1
+var scout_requested := false
 var was_down := false
 var interaction_audio := AudioStreamPlayer.new()
 var door_light: OmniLight3D
 var door_light_enabled := true
 var street_markers_active := false
 var market_night := 0
-var market_upgrade_requested := ""
 var market_districts: Array[PackedInt32Array] = []
 var market_sites: Dictionary[int, bool] = {}
 var market_floor: ShaderMaterial
@@ -229,42 +234,29 @@ func lootable_positions(center: Vector2, radius: float, limit := -1) -> PackedVe
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo or not _can_trade():
+	if not event is InputEventKey or not event.pressed or event.echo:
 		return
-	if event.physical_keycode == KEY_7:
-		market_upgrade_requested = MarketUpgrades.FELT_SOLES
-	elif event.physical_keycode == KEY_8:
-		market_upgrade_requested = MarketUpgrades.TUNED_PICKS
-	else:
-		return
-	get_viewport().set_input_as_handled()
+	if event.physical_keycode == KEY_B and enabled and not transitioning and not caught \
+			and atmosphere.is_mist() and scout_at >= 0 and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		scout_requested = true
+		get_viewport().set_input_as_handled()
 
 
-func _can_trade() -> bool:
-	return enabled and not caught and not transitioning and entered < 0 and atmosphere.is_night() \
-		and market_sites.has(active)
-
-
-func market_offer() -> String:
-	if not _can_trade():
-		return ""
-	return _offer(MarketUpgrades.FELT_SOLES, "7") + "   ·   " + _offer(MarketUpgrades.TUNED_PICKS, "8")
-
-
-func _offer(id: String, key: String) -> String:
-	var offer: Dictionary = MarketUpgrades.OFFERS[id]
-	if inventory.upgrades.has(id):
-		return "%s · Owned" % offer.name
-	return "%s  %s %d KM" % [key, offer.name, offer.price]
+func trade_site() -> int:
+	if enabled and not caught and not transitioning and entered < 0 and atmosphere.is_night() and market_sites.has(active):
+		return active
+	return -1
 
 
 func _apply_market_upgrades() -> void:
-	player.footfall_scale = MarketUpgrades.QUIET_FOOTFALL_SCALE if inventory.upgrades.has(MarketUpgrades.FELT_SOLES) else 1.0
+	player.footfall_scale = MarketUpgrades.QUIET_FOOTFALL_SCALE if inventory.items.has(Stock.FELT) else 1.0
 
 
 func _physics_process(delta: float) -> void:
 	if not enabled or transitioning or caught:
 		return
+	scout_at = -1
+	lock_progress = 0.0
 	var down := Input.is_physical_key_pressed(KEY_E)
 	var pressed := down and not was_down
 	was_down = down
@@ -276,7 +268,12 @@ func _physics_process(delta: float) -> void:
 		_update_patrols(delta)
 		if not caught:
 			_update_street(down, delta, pressed)
-	market_upgrade_requested = ""
+	if scout_requested and scout_at >= 0:
+		var key := _scout_key(_job_index(scout_at))
+		if not inventory.claimed.has(key):
+			var recorded := inventory.record_activity(key)
+			gear.message = "Entrance scouted · This lock opens 30% faster tonight" if recorded else "Could not save scouting notes"
+	scout_requested = false
 	pending_noises.clear()
 	if not caught and guard_warning:
 		var warning := "Guard watching · C  Toggle Sneak"
@@ -293,7 +290,7 @@ func _hear_player_noise(origin: Vector3, radius: float) -> void:
 
 
 func blocks_market() -> bool:
-	return entered >= 0 or active >= 0 or guard_warning
+	return entered >= 0 or active >= 0 or scout_at >= 0 or guard_warning
 
 
 func _is_mosque(index: int) -> bool:
@@ -310,6 +307,39 @@ func _is_heist(index: int) -> bool:
 
 func next_job() -> int:
 	return Heists.next_job(inventory.claimed)
+
+
+func _scout_key(job: int) -> String:
+	return "scout:%d:%d" % [atmosphere.day_number, job]
+
+
+func next_entrance_scouted() -> bool:
+	return inventory.claimed.has(_scout_key(next_job()))
+
+
+func _can_scout(index: int) -> bool:
+	if index < 0 or index >= markers.size() or not atmosphere.is_mist() \
+			or not player.ground_available or player.flying or player.tram_car >= 0:
+		return false
+	var job := _job_index(index)
+	if job < 0 or job != next_job():
+		return false
+	var marker := markers[index]
+	if marker.global_position.distance_squared_to(player.global_position) > SCOUT_REACH ** 2:
+		return false
+	if not grounded_heists.has(index) and not _ground_heist(index, marker):
+		return false
+	return _near_entrance(marker)
+
+
+func _offer_scouting() -> void:
+	var job := next_job()
+	if job >= Heists.JOBS.size():
+		return
+	var index: int = ENTRANCES.data.size() + 1 + job
+	if _can_scout(index):
+		scout_at = index
+		prompt = "Entrance scouted · Return after dark" if next_entrance_scouted() else "B  Scout entrance · Faster lock tonight"
 
 
 func next_target() -> Dictionary:
@@ -341,6 +371,7 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 		prompt = ""
 		if street_markers_active:
 			_hide_markers()
+		_offer_scouting()
 		return
 
 	street_markers_active = true
@@ -382,7 +413,7 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 	if active < 0:
 		return
 	if market_sites.has(active):
-		_trade_at_market(pressed)
+		prompt = "E  Trade at black market"
 		return
 	if _is_heist(active):
 		var job := _job_index(active)
@@ -390,7 +421,10 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 		if job > next_job():
 			prompt = "Locked · finish " + str(target.get("name","the previous landmark"))
 		else:
-			if _pick_lock(down, delta, LANDMARK_HOLD_TIME + job * .12, str(Heists.JOBS[job][0])):
+			var duration := LANDMARK_HOLD_TIME + job * .12
+			if next_entrance_scouted():
+				duration *= SCOUT_LOCK_SCALE
+			if _pick_lock(down, delta, duration, str(Heists.JOBS[job][0])):
 				_begin_heist(active)
 		return
 	if _is_mosque(active):
@@ -402,49 +436,19 @@ func _update_street(down: bool, delta: float, pressed := false) -> void:
 		_enter(active)
 
 
-func _trade_at_market(pressed: bool) -> void:
-	if not market_upgrade_requested.is_empty():
-		_buy_market_upgrade(market_upgrade_requested)
-	var payout := inventory.stolen_value()
-	if payout <= 0:
-		prompt = "Black market · No stolen goods"
-		return
-	prompt = "E  Sell stolen goods · %d KM" % payout
-	if pressed:
-		var sold := inventory.sell_stolen()
-		if sold > 0:
-			_play_interaction(MARKET_SALE, -14.0)
-			gear.message = "Sold stolen goods · +%d KM" % sold
-		elif sold < 0:
-			gear.message = "Could not save the sale. You still have your goods."
-
-
-func _buy_market_upgrade(id: String) -> void:
-	var offer: Dictionary = MarketUpgrades.OFFERS[id]
-	match inventory.buy_upgrade(id):
-		Inventory.Purchase.BOUGHT:
-			_play_interaction(MARKET_SALE, -18.0)
-			gear.message = "Bought %s · %s" % [offer.name, offer.benefit]
-		Inventory.Purchase.TOO_EXPENSIVE:
-			gear.message = "%s costs %d KM" % [offer.name, offer.price]
-		Inventory.Purchase.ALREADY_OWNED:
-			gear.message = "%s already fitted" % offer.name
-		_:
-			gear.message = "Could not save the purchase"
-
-
 func _pick_lock(down: bool, delta: float, duration: float, location: String) -> bool:
 	if gear.item != Sprites.LOCKPICK:
 		held_time = 0.0
 		prompt = "Equip lockpick · " + location
 		return false
-	if inventory.upgrades.has(MarketUpgrades.TUNED_PICKS):
+	if inventory.items.has(Stock.PICKS):
 		duration *= MarketUpgrades.QUICK_LOCK_SCALE
 	prompt = "Hold E  Pick lock · " + location
 	if not down:
 		return false
 	held_time += delta
-	prompt = "Picking lock  %d%%" % mini(99, roundi(held_time / duration * 100.0))
+	lock_progress = clampf(held_time / duration, 0.0, 1.0)
+	prompt = "Picking lock  %d%%" % mini(99, roundi(lock_progress * 100.0))
 	if held_time >= duration:
 		_play_interaction(LOCK_CLICK, -13.0)
 		return true
@@ -465,6 +469,7 @@ func _update_patrols(delta: float) -> void:
 	guard_warning = false
 	guard_chasing = false
 	guard_investigating = false
+	player_suspicion = 0.0
 	if not atmosphere.is_night():
 		if not guards.is_empty():
 			_clear_guards()
@@ -482,6 +487,7 @@ func _update_indoor_patrols(delta: float) -> void:
 	guard_warning = false
 	guard_chasing = false
 	guard_investigating = false
+	player_suspicion = 0.0
 	var night: bool = atmosphere.is_night()
 	for guard in indoor_guards:
 		guard.visible = night
@@ -491,6 +497,7 @@ func _update_indoor_patrols(delta: float) -> void:
 
 func _check_guard(guard: LandmarkGuard, delta: float) -> bool:
 	var can_catch: bool = player.ground_available and not player.flying and player.tram_car < 0
+	guard.mist_cover = roundf(float(atmosphere.fog_amount) * 8.0) / 8.0 if entered < 0 else 0.0
 	var sees := can_catch and guard.sees_player()
 	if not sees:
 		for noise in pending_noises:
@@ -502,6 +509,7 @@ func _check_guard(guard: LandmarkGuard, delta: float) -> bool:
 		guard.suspicion = minf(1.0, guard.suspicion + delta * visibility / 1.15)
 	else:
 		guard.suspicion = maxf(0.0, guard.suspicion - delta * 2.6)
+	player_suspicion = maxf(player_suspicion, guard.suspicion)
 	guard.advance(delta, sees)
 	guard_investigating = guard_investigating or guard.investigation_time > 0.0
 	guard_warning = guard_warning or guard.suspicion > .16 or guard_investigating
@@ -629,16 +637,22 @@ func _clear_guards() -> void:
 	patrol_refresh = 0.0
 
 
-func retry_after_capture() -> void:
+func reset_street_state() -> void:
 	caught = false
 	guard_warning = false
 	guard_chasing = false
 	guard_investigating = false
+	player_suspicion = 0.0
 	active = -1
+	scout_at = -1
+	scout_requested = false
 	held_time = 0.0
-	was_down = false
+	lock_progress = 0.0
+	was_down = Input.is_physical_key_pressed(KEY_E)
+	prompt = ""
 	pending_noises.clear()
 	_clear_guards()
+	_hide_markers()
 
 
 func _hide_markers() -> void:

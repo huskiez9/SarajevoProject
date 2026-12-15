@@ -26,22 +26,26 @@ func _ready() -> void:
 			tooltip_text += "  ·  %d KM resale" % resale_value
 	elif quick_index >= 0:
 		tooltip_text = "Quickbar slot %d" % (quick_index + 1)
-	add_theme_stylebox_override("normal", _frame(MenuArt.PANEL, MenuArt.EDGE, 1))
-	add_theme_stylebox_override("hover", _frame(MenuArt.PANEL.lightened(.12), MenuArt.ICE_BLUE, 1))
-	add_theme_stylebox_override("pressed", _frame(MenuArt.PANEL.lightened(.22), MenuArt.PAPER, 1))
-	var outline := _frame(Color.TRANSPARENT, PAPER, 2)
+	add_theme_stylebox_override("normal", MenuArt.steel_frame(MenuArt.STEEL_NORMAL))
+	add_theme_stylebox_override("hover", MenuArt.steel_frame(MenuArt.STEEL_HOVER))
+	add_theme_stylebox_override("pressed", MenuArt.steel_frame(MenuArt.STEEL_PRESSED))
+	var outline := MenuArt.frame(Color.TRANSPARENT, PAPER, 2)
 	outline.draw_center = false
 	add_theme_stylebox_override("focus", outline)
 
 
 func _draw() -> void:
-	if highlighted:
-		draw_rect(Rect2(Vector2(2, 2), size - Vector2(4, 4)), Color(MenuArt.ICE_BLUE, .19))
-		draw_rect(Rect2(Vector2.ONE, size - Vector2.ONE * 2), PAPER, false, 1.5)
 	var texture := Sprites.texture_for(item)
 	if texture != null:
 		var side := minf(size.x, size.y) - 10.0
-		draw_texture_rect(texture, Rect2((size - Vector2.ONE * side) * .5, Vector2.ONE * side), false)
+		var icon_area := Rect2((size - Vector2.ONE * side) * .5, Vector2.ONE * side)
+		draw_texture_rect(texture, Rect2(icon_area.position + Vector2(1, 2), icon_area.size),
+			false, Color(.07, .045, .035, .72))
+		draw_texture_rect(texture, icon_area, false)
+	if highlighted:
+		var edge := Rect2(Vector2.ONE, size - Vector2.ONE * 2)
+		draw_rect(edge, MenuArt.BRASS, false, 1.0)
+		draw_rect(Rect2(edge.position, Vector2(3, edge.size.y)), MenuArt.BRASS)
 	if quick_index >= 0:
 		_number(str(quick_index + 1), Vector2(5, 14))
 	if resale_value > 0 and quick_index < 0:
@@ -53,7 +57,8 @@ func _draw() -> void:
 
 
 func _number(label: String, at: Vector2) -> void:
-	draw_string(FONT, at + Vector2.ONE, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#201817"))
+	var width := FONT.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+	draw_rect(Rect2(at - Vector2(2, 9), Vector2(width + 4, 12)), Color(MenuArt.INK, .91))
 	draw_string(FONT, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, PAPER)
 
 
@@ -75,12 +80,3 @@ func _can_drop_data(_at: Vector2, data: Variant) -> bool:
 
 func _drop_data(_at: Vector2, data: Variant) -> void:
 	item_dropped.emit(data.inventory_item, data.from_slot, quick_index)
-
-
-func _frame(fill: Color, border: Color, width: int) -> StyleBoxFlat:
-	var frame := StyleBoxFlat.new()
-	frame.bg_color = fill
-	frame.border_color = border
-	frame.set_border_width_all(width)
-	frame.set_corner_radius_all(3)
-	return frame

@@ -53,7 +53,7 @@ height = 1.78
 
 [sub_resource type="ShaderMaterial" id="PaintGrade"]
 shader = ExtResource("9")
-shader_parameter/pixel_strength = 0.34
+shader_parameter/pixel_strength = 0.75
 
 [sub_resource type="Theme" id="HudTheme"]
 default_font = ExtResource("8")

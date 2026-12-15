@@ -26,6 +26,7 @@ var step := 1
 var direction := 1
 var pause := FIRST_PAUSE
 var suspicion := 0.0
+var mist_cover := 0.0
 var investigation_target := Vector3.ZERO
 var investigation_time := 0.0
 var investigation_power := 0.0
@@ -38,6 +39,9 @@ var beam := ImmediateMesh.new()
 var beam_material := StandardMaterial3D.new()
 var beam_refresh := 0.0
 var beam_reach := 0.0
+var beam_origin := Vector3.INF
+var beam_heading := Vector3.ZERO
+var beam_idle := 0.0
 
 
 func _ready() -> void:
@@ -48,7 +52,8 @@ func _ready() -> void:
 	sprite.pixel_size = .008
 	sprite.position.y = .96
 	sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	sprite.modulate = Color("#e0ded6")
 	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	add_child(sprite)
 	flashlight.spot_angle = rad_to_deg(acos(SIGHT_DOT))
@@ -198,21 +203,31 @@ func _move_off_route(target: Vector3, speed: float, delta: float, stop_distance:
 
 
 func _sight_range() -> float:
-	return SNEAK_SIGHT if player.sneaking else SIGHT
+	var clear_range := SNEAK_SIGHT if player.sneaking else SIGHT
+	# Use the same stepped reach for detection and the visible flashlight footprint.
+	return clear_range * (1.0 - mist_cover * .28)
 
 
 func _update_flashlight(delta: float) -> void:
 	flashlight.look_at(flashlight.global_position + facing + Vector3.DOWN * .27)
 	var reach := _sight_range()
-	flashlight.spot_range = reach
+	var origin := flashlight.global_position
+	var reach_changed := not is_equal_approx(beam_reach, reach)
+	if reach_changed:
+		flashlight.spot_range = reach
 	beam_refresh -= delta
-	if beam_refresh > 0.0 and beam_reach == reach:
+	beam_idle -= delta
+	var moved := beam_origin.distance_squared_to(origin) > .10 * .10
+	var turned := beam_heading.dot(facing) < .998
+	if not reach_changed and (beam_refresh > 0.0 or (not moved and not turned and beam_idle > 0.0)):
 		return
 	beam_refresh = .085
+	beam_idle = .35
 	beam_reach = reach
+	beam_origin = origin
+	beam_heading = facing
 	var space := get_world_3d().direct_space_state
 	var excluded: Array[RID] = [player.get_rid()]
-	var origin := flashlight.global_position
 	var aim_height := .97 if player.sneaking else 1.53
 	var half_angle := acos(SIGHT_DOT)
 	var samples := PackedVector3Array()

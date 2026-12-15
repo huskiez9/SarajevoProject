@@ -95,6 +95,12 @@ void fragment() {
 	} else {
 		paint = mix(vec3(.028,.040,.059),vec3(.12,.15,.19),smoothstep(.010,.134,source_tone));
 	}
+	if (animal != 2) {
+		float tone = luminance(paint);
+		vec3 shadow = mix(vec3(.91, .93, .96), vec3(1.04, 1.008, .95), smoothstep(.045, .58, tone));
+		float contrast = smoothstep(.035, .65, tone);
+		paint = mix(vec3(tone), paint, .86) * shadow * mix(.92, 1.07, contrast);
+	}
 	ALPHA = texel.a;
 	ALPHA_SCISSOR_THRESHOLD = .5;
 	ROUGHNESS = .93;

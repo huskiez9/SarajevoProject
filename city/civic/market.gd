@@ -52,7 +52,7 @@ const SEATING := [
 	[Vector3(413,80.83,368.0), .54], [Vector3(416.35,80.47,363.4), .54],
 ]
 
-enum StreetSetting { PRODUCE, COURTYARD, SHELTER }
+enum StreetSetting { PRODUCE, COURTYARD, SHELTER, NEWSSTAND, REPAIR_RACK }
 const STREET_SETTINGS := [
 	[Vector3(103,48.53,-156), .35, StreetSetting.PRODUCE],
 	[Vector3(-408,48.82,8), .65, StreetSetting.PRODUCE],
@@ -62,11 +62,16 @@ const STREET_SETTINGS := [
 	[Vector3(-418,48.72,10), .60, StreetSetting.COURTYARD],
 	[Vector3(-1252,49.34,36), -.3, StreetSetting.SHELTER],
 	[Vector3(-2522,37.62,756), 1.1, StreetSetting.SHELTER],
+	[Vector3(-1716,43.9,169), -.6, StreetSetting.NEWSSTAND],
+	[Vector3(-1256,49.34,38), -.3, StreetSetting.NEWSSTAND],
+	[Vector3(-5118,15.2,855), .4, StreetSetting.REPAIR_RACK],
+	[Vector3(-6589,7.17,1118), -.25, StreetSetting.REPAIR_RACK],
 ]
 
 var player: CharacterBody3D
 var posters: Dictionary = {}
 var painted_walls: Dictionary = {}
+var wall_retries: Dictionary = {}
 var active := -1
 var supporter_area := ""
 var stands: Dictionary = {}
@@ -166,7 +171,7 @@ func _place_nearby() -> void:
 			if board:
 				posters[index] = board
 				_build_poster(board, spec)
-	Murals.place_nearby(self, player.global_position, painted_walls)
+	Murals.place_nearby(self, player.global_position, painted_walls, wall_retries)
 	supporter_area = Clubs.district_at(Vector2(player.position.x, player.position.z))
 	for i in GROUPS.size():
 		var group: Array = GROUPS[i]
@@ -294,6 +299,9 @@ func _supporter_pennants(root: Node3D, ink: Material, paper: Material) -> void:
 
 
 func _build_street_setting(root: Node3D, kind: StreetSetting) -> void:
+	if kind == StreetSetting.NEWSSTAND or kind == StreetSetting.REPAIR_RACK:
+		_build_local_counter(root, kind == StreetSetting.NEWSSTAND)
+		return
 	if kind == StreetSetting.PRODUCE:
 		_box(root, Vector3(2.8,.12,1.05), Vector3(0,.89,0), timber, true)
 		for x in [-1.16,1.16]:
@@ -332,6 +340,29 @@ func _build_street_setting(root: Node3D, kind: StreetSetting) -> void:
 	roof.rotation.x = -.12
 	_box(root, Vector3(2.57,.53,.06), Vector3(0,1.61,-.35), timber)
 	_sign(root, "Čekaonica", Vector3(0,1.60,-.30), .015)
+
+func _build_local_counter(root: Node3D, newspaper: bool) -> void:
+	var frame := iron if newspaper else timber
+	_box(root, Vector3(1.42,.10,.57), Vector3(0,.92,0), frame)
+	for x in [-.57, .57]:
+		for z in [-.22, .22]:
+			_box(root, Vector3(.065,.92,.065), Vector3(x,.46,z), frame)
+	_box(root, Vector3(1.38,.32,.055), Vector3(0,1.19,-.24), timber)
+	if newspaper:
+		_sign(root, "DNEVNA ŠTAMPA", Vector3(0,1.19,-.20), .0037)
+		var newsprint := _color(Color("#bca782"))
+		for index in 4:
+			var at := Vector3(-.46 + index * .30, .99, .035)
+			_box(root, Vector3(.23,.045,.30), at, newsprint)
+			for line in 3:
+				_box(root, Vector3(.14,.002,.011), at + Vector3(0,.023,-.08 + line * .04), iron)
+	else:
+		_sign(root, "POPRAVKE", Vector3(0,1.19,-.20), .0042)
+		for index in 3:
+			var offset := -.43 + index * .43
+			_box(root, Vector3(.29,.16,.34), Vector3(offset,1.05,0), frame)
+			_box(root, Vector3(.14,.013,.027), Vector3(offset,1.134,.04), copper)
+
 
 func _cafe(root: Node3D) -> void:
 	_cylinder(root, Vector3(0,.743,0),.344,.344,.075,timber,true)

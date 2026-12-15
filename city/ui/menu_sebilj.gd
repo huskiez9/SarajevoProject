@@ -11,35 +11,35 @@ var model: Node3D
 func _ready() -> void:
 	stretch = true
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	stretch_shrink = 2
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	studio = SubViewport.new()
 	studio.own_world_3d = true
 	studio.transparent_bg = true
-	studio.msaa_3d = Viewport.MSAA_2X
 	studio.gui_disable_input = true
 	add_child(studio)
 
 	var environment := Environment.new()
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#becac3")
-	environment.ambient_light_energy = .72
+	environment.ambient_light_color = Color("#a29b92")
+	environment.ambient_light_energy = .65
 	var world := WorldEnvironment.new()
 	world.environment = environment
 	studio.add_child(world)
 
 	var key := DirectionalLight3D.new()
-	key.light_energy = 1.20
-	key.light_color = Color("#eee0c8")
+	key.light_energy = 1.40
+	key.light_color = Color("#f9d4ad")
 	key.rotation_degrees = Vector3(-44,-30,0)
 	studio.add_child(key)
 
 	var fountain := Sebilj.new()
 	fountain.display_materials = {
-		"Trim": _flat(MenuArt.ICE_BLUE),
-		"DarkWood": _flat(MenuArt.INK.lightened(.17)),
-		"Copper": _flat(MenuArt.ORANGE),
-		"Metal": _flat(MenuArt.PAPER),
-		"Water": _flat(MenuArt.EDGE),
+		"Trim": _weathered(Color("#a29986"), .10),
+		"DarkWood": _weathered(Color("#523a30"), .05),
+		"Copper": _weathered(Color("#9b6750"), .22),
+		"Metal": _weathered(Color("#a28465"), .32),
+		"Water": _weathered(Color("#525652"), .26),
 	}
 	model = fountain
 	model.rotation.y = .25
@@ -72,8 +72,10 @@ func _update_visibility() -> void:
 	set_process(active)
 
 
-func _flat(tint: Color) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = tint
-	material.roughness = .92
+func _weathered(tint: Color, metallic: float) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://city/ui/sebilj_weathered.gdshader")
+	material.set_shader_parameter("steel", MenuArt.STEEL)
+	material.set_shader_parameter("finish", tint)
+	material.set_shader_parameter("metallic", metallic)
 	return material

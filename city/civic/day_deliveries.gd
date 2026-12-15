@@ -12,6 +12,7 @@ var player: CharacterBody3D
 var atmosphere: Node
 var inventory: RefCounted
 var active := -1
+var accepted_day := 0
 var notice: Callable
 var receipt := AudioStreamPlayer.new()
 var marker: Label3D
@@ -32,11 +33,30 @@ func _ready() -> void:
 
 
 func available_now() -> bool:
-	return atmosphere.running and not atmosphere.is_night() and not atmosphere.is_mist() 		and player.ground_available and not player.flying and player.tram_car < 0 		and (not is_instance_valid(player.gear) or not player.gear.indoor)
+	return atmosphere.running and not atmosphere.is_night() and (active >= 0 or not atmosphere.is_mist()) \
+		and player.ground_available and not player.flying and player.tram_car < 0 \
+		and (not is_instance_valid(player.gear) or not player.gear.indoor)
 
 
-func _key(route: int) -> String:
-	return "courier:%d:%d" % [atmosphere.day_number, route]
+func restore_assignment(route: Variant, day: Variant) -> void:
+	active = -1
+	accepted_day = 0
+	if route is int and day is int and route >= 0 and route < ROUTES.size() \
+			and day >= 1 and day <= int(atmosphere.day_number) and not inventory.claimed.has(_key(route, day)):
+		active = route
+		accepted_day = day
+
+
+func _key(route: int, day := 0) -> String:
+	return "courier:%d:%d" % [atmosphere.day_number if day == 0 else day, route]
+
+
+func _route_pay(route: int, day := 0) -> int:
+	var completed := 0
+	for index in ROUTES.size():
+		if inventory.claimed.has(_key(index, day)):
+			completed += 1
+	return int(ROUTES[route][4]) + completed * 4
 
 
 func _near_board() -> int:
@@ -55,16 +75,18 @@ func prompt() -> String:
 		return ""
 	if active >= 0:
 		var route: Array = ROUTES[active]
-		return "Y  Deliver to " + route[1] if _close(route[3]) else 			"%s · %d m" % [route[1], roundi(player.global_position.distance_to(route[3]))]
+		if _close(route[3]):
+			return "Y  Deliver to " + route[1]
+		return "%s · %d m" % [route[1], roundi(player.global_position.distance_to(route[3]))]
 	var pickup := _near_board()
 	if pickup >= 0:
-		return "Y  %s · %d KM" % [ROUTES[pickup][0], ROUTES[pickup][4]]
+		return "Y  %s · %d KM" % [ROUTES[pickup][0], _route_pay(pickup)]
 	return ""
 
 
 func map_positions() -> PackedVector2Array:
 	var points := PackedVector2Array()
-	if atmosphere.is_night() or atmosphere.is_mist():
+	if atmosphere.is_night() or (atmosphere.is_mist() and active < 0):
 		return points
 	if active >= 0:
 		var destination: Vector3 = ROUTES[active][3]
@@ -100,7 +122,8 @@ func _physics_process(_delta: float) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not event.pressed or event.echo or event.physical_keycode != KEY_Y 			or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or not available_now():
+	if not event.pressed or event.echo or event.physical_keycode != KEY_Y \
+			or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or not available_now():
 		return
 	if interact():
 		get_viewport().set_input_as_handled()
@@ -113,16 +136,23 @@ func interact() -> bool:
 		active = _near_board()
 		if active < 0:
 			return false
+		accepted_day = int(atmosphere.day_number)
 		notice.call("Parcel picked up · " + ROUTES[active][1], 4.0)
 		receipt.play()
 		return true
 	var route: Array = ROUTES[active]
 	if not _close(route[3]):
 		return false
-	if not inventory.earn_cash(_key(active), route[4]):
+	var pay := _route_pay(active, accepted_day)
+	var bonus := pay - int(route[4])
+	if not inventory.earn_cash(_key(active, accepted_day), pay):
 		notice.call("Delivery could not be saved. Try again.", 4.0)
 		return true
 	active = -1
+	accepted_day = 0
 	receipt.play()
-	notice.call("Delivered · +%d KM" % route[4], 4.0)
+	var more_work: bool = not atmosphere.is_mist() and not map_positions().is_empty()
+	var follow_up := " · M  Find another courier board" if more_work else ""
+	var bonus_note := " · Includes %d KM route bonus" % bonus if bonus > 0 else ""
+	notice.call("Delivered · +%d KM%s%s" % [pay, bonus_note, follow_up], 4.0)
 	return true

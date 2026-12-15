@@ -22,7 +22,7 @@ Road centerlines and building outlines follow mapped features. Building height a
 
 Road lanes and sidewalks use mapped widths and sidewalk tags where available, with defaults by road class elsewhere. Bridge decks, curbs, and walkway clearances are gameplay geometry. The terrain is derived from the approximately 30 m Copernicus surface model and smoothed for walking. It cannot resolve individual steps or precise street grades. Woodland and park polygons contain procedurally placed trees in addition to individually mapped trees. The earlier TerraPrinter scene is still available as a reference.
 
-The custom Sebilj model uses the fountain’s [mapped footprint](https://www.openstreetmap.org/way/224360068) and a visual reference from [Sarajevo’s tourism guide](https://www.sarajevonavigator.ba/en/places/sebilj-480). Its details are modeled for the game.
+The custom Sebilj model uses the fountain’s [mapped footprint](https://www.openstreetmap.org/way/224360068) and a visual reference from [Sarajevo’s tourism guide](https://www.sarajevonavigator.ba/en/places/sebilj-480). The game model uses the fountain’s arched timber screens, carved eaves, patinated roof and paired drinking basins. Its weathered timber, stone and metal share the project’s photographic material tiles.
 
 ## Retro art and river detail
 
@@ -34,7 +34,7 @@ Water surfaces and flow direction follow OpenStreetMap riverbank and centerline 
 
 ## Setting and surface art
 
-The game’s setting is the Ottoman era. The materials emphasize limewash, timber, brick, carved stone, and cobbled courts. The existing mapped stadiums are retained as requested and receive stadium masonry, cladding, grass, and field markings. The present-day OpenStreetMap footprints and road network remain the geographic basis for the current build.
+The game presents a fictional Sarajevo built on present-day OpenStreetMap geography. Its streets bring together Ottoman-era residences, Austro-Hungarian civic architecture, contemporary trams, and stadiums. Original game artwork emphasizes limewash, timber, brick, carved stone, and cobbled courts.
 
 Ground material regions use mapped land-use and sports polygons together with an authored old-town surface zone. The old-town texture zone is an art choice and does not describe surveyed Ottoman-era land use.
 
@@ -46,7 +46,7 @@ Vijećnica’s riverfront galleries, arches, medallions and cornices are exterio
 
 ## Tram and final central-city detailing
 
-Line 3 follows both directions of the mapped contemporary Baščaršija–Ilidža alignment. The game uses the route as a scenic loop for an original wooden carriage design. It is a deliberate blend with the Ottoman-era art direction. [GRAS Line 3](https://gras.ba/sektori/) · [OpenStreetMap outbound](https://www.openstreetmap.org/relation/2171296) · [OpenStreetMap return](https://www.openstreetmap.org/relation/3285669)
+Line 3 follows both directions of the mapped contemporary Baščaršija–Ilidža alignment. The game uses the route as a scenic loop for an original wooden carriage design. Weathered enamel, period materials, and district-specific stop furniture tie the original tram design into the rest of the city. [GRAS Line 3](https://gras.ba/sektori/) · [OpenStreetMap outbound](https://www.openstreetmap.org/relation/2171296) · [OpenStreetMap return](https://www.openstreetmap.org/relation/3285669)
 
 Large mapped blocks use four façade treatments with plinths, stringcourses and varied window spacing. Four central tiles carry new physical balcony slabs, roof cornices and street canopies. The ledges are scene geometry intended for a future climbing system.
 
@@ -92,6 +92,10 @@ The Republic flag and Tvrtko shield follow the project's existing emblem composi
 
 The Koševo opening, Zetra ice events, and city memorial signs are original interpretive props for the game. Koševo hosted the opening on 8 February. Zetra hosted ice hockey, figure skating, and the closing ceremony. Venue and ceremony details follow the [Olympic Committee of Bosnia and Herzegovina](https://okbih.ba/en/news/42nd-anniversary-of-the-opening-of-the-1984-sarajevo-wog/2754), the [IOC account of the Zetra Olympic Complex](https://www.olympics.com/ioc/news/zetra-olympic-complex), and the [1984 organizing committee’s final report](https://digital.la84.org/digital/collection/p17103coll8/id/11863/). The Zetra approach uses the [local venue directory](https://www.navigator.ba/p/olimpijska-dvorana-zetra) and the center-city marker uses the memorial location in the existing OpenStreetMap export.
 
+## Release presentation
+
+The steel interface uses an original generated photograph of weathered metal. The street ambience uses original synthesized stereo loops. Real-world shops, religious sites, landmarks, and neighborhoods provide geographic context. The events, interior layouts, people, and activities are fictional gameplay.
+
 
 ## Painterly material and animal finish
 
@@ -105,3 +109,9 @@ The animal finish uses the existing game-authored animation atlases. A game shad
 Landmark entrances use the mapped exteriors. All ten interiors, artifact designs, and their placement are fictional game content. The rooms use original fixtures and the city’s stone, plaster, and timber materials to echo each building’s exterior. The guard sprite and patrol routes were created for the game.
 
 The existing animal atlases and wind-animated plant cards render as pixel-stepped 2D textures in the lit 3D city. Texture filtering takes over at distance to reduce shimmer. The presentation draws on Square Enix and Acquire’s discussion of combining lit sprites and 3D environments. [Octopath Traveler II developer interview](https://www.unrealengine.com/developer-interviews/octopath-traveler-ii-builds-a-bigger-bolder-world-in-its-stunning-hd-2d-style)
+
+## Game engine
+
+Built with Godot Engine 4.6 under the MIT license. The engine copyright, license, and links to its bundled third-party notices are available on the [Godot Engine license page](https://godotengine.org/license/).
+
+The backpack fabric swatch was generated for the game as a macro canvas photograph. The original pedestrian atlas and animation layout remain in use, with the canvas finish limited to the relevant backpack and shoulder-bag pixels.

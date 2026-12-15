@@ -26,6 +26,11 @@ void fragment() {
 	float stitched_edge = 1.0 - smoothstep(.002,.014,min(margin.x,margin.y));
 	float weave = sin(UV.x*735.0) * sin(UV.y*362.0);
 	float fade = 1.0 - smoothstep(.25,1.20,max(fwidth(UV.x)*735.0,fwidth(UV.y)*362.0));
-	ALBEDO = texture(design,UV).rgb * (1.0-stitched_edge*.10 + weave*fade*.035);
+	vec2 blocks = (floor(UV * vec2(164, 104)) + .5) / vec2(164, 104);
+	float footprint = length(fwidth(UV) * vec2(164, 104));
+	vec3 ink = textureGrad(design, mix(blocks, UV, smoothstep(.5, 1.35, footprint)), dFdx(UV), dFdy(UV)).rgb;
+	float fiber = dot(ink, vec3(.2126, .7152, .0722));
+	ALBEDO = mix(ink, fiber * vec3(1.03, 1.0, .93), .13)
+		* (1.0 - stitched_edge * .18 + weave * fade * .035);
 	ROUGHNESS = .91;
 }

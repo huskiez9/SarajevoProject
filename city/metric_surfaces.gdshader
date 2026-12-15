@@ -52,11 +52,28 @@ float coarse_noise(vec2 p) {
 	return mix(mix(rnd.x,rnd.y,blend.x),mix(rnd.z,rnd.w,blend.x),blend.y);
 }
 
+float district_falloff(vec2 point, vec2 center, float inner, float outer) {
+	vec2 offset = point - center;
+	return 1.0 - smoothstep(inner * inner, outer * outer, dot(offset, offset));
+}
+
+vec3 district_patina(vec2 location) {
+	float bazaar = district_falloff(location, vec2(151.0, -203.0), 85.0, 580.0);
+	float civic = district_falloff(location, vec2(-1721.0, 176.0), 110.0, 840.0);
+	float west = district_falloff(location, vec2(-5124.0, 850.0), 170.0, 990.0);
+	float outer = district_falloff(location, vec2(-9780.0, 2734.0), 180.0, 850.0);
+	return vec3(1.0) + bazaar * vec3(.10, .025, -.08) + civic * vec3(.045, .031, .017)
+		+ west * vec3(-.061, -.01, .057) + outer * vec3(-.036, .034, -.033);
+}
+
 vec3 region_texture(float zone, vec2 position, float filter_width) {
 	vec2 atlas_tile = vec2(mod(zone, 4.0), floor(zone / 4.0));
 	float scale = zone == 1.0 ? 2.9 : (zone == 11.0 ? 2.1 : (zone == 5.0 ? 5.6 : 4.4));
 	vec2 atlas_uv = atlas_tile * .25 + (vec2(16.0) + fract(position / scale) * 224.0) / 1024.0;
-	float mip = clamp(log2(max(1.0, filter_width * 224.0 / scale)), 0.0, 4.0);
+	float footprint = filter_width * 224.0 / scale;
+	vec2 snapped = (floor(atlas_uv * 512.0) + .5) / 512.0;
+	atlas_uv = mix(snapped, atlas_uv, smoothstep(.65, 2.0, footprint));
+	float mip = clamp(log2(max(1.0, footprint)), 0.0, 4.0);
 	return textureLod(ground_regions, atlas_uv, mip).rgb;
 }
 
@@ -96,12 +113,20 @@ vec3 field_detail(vec3 color, vec2 position, float aa) {
 	return color;
 }
 
+vec3 aged_texels(sampler2D image, vec2 uv, float density) {
+	vec2 dx = dFdx(uv);
+	vec2 dy = dFdy(uv);
+	float footprint = max(length(dx), length(dy)) * density;
+	vec2 blocks = (floor(uv * density) + .5) / density;
+	return textureGrad(image, mix(blocks, uv, smoothstep(.49, 1.4, footprint)), dx, dy).rgb;
+}
+
 vec3 aligned_texture(sampler2D image, vec3 position, vec3 axes, float scale) {
 	vec3 weight = pow(axes, vec3(7.0));
 	weight /= max(.001, weight.x + weight.y + weight.z);
-	return texture(image, position.zy / scale).rgb * weight.x
-		+ texture(image, position.xz / scale).rgb * weight.y
-		+ texture(image, position.xy / scale).rgb * weight.z;
+	return aged_texels(image, position.zy / scale, 128.0) * weight.x
+		+ aged_texels(image, position.xz / scale, 128.0) * weight.y
+		+ aged_texels(image, position.xy / scale, 128.0) * weight.z;
 }
 
 vec3 wear_finish(vec3 base, vec2 p, float footprint, int finish) {
@@ -274,10 +299,10 @@ void fragment() {
 	}
 	bool project_world = projection == 1 || projection == 2;
 	vec3 base = project_world ? aligned_texture(material_tile, world_position, axes, tile_size)
-		: texture(material_tile, coords / tile_size).rgb;
+		: aged_texels(material_tile, coords / tile_size, 192.0);
 	if (detail_strength > 0.0) {
 		vec3 textile = project_world ? aligned_texture(detail_tile, world_position, axes, detail_scale)
-			: texture(detail_tile, coords / detail_scale).rgb;
+			: aged_texels(detail_tile, coords / detail_scale, 128.0);
 		base = mix(base, textile, detail_strength * .68);
 	}
 	if (use_house_colors) {
@@ -357,7 +382,7 @@ void fragment() {
 		float original_value = max(.055, dot(base, vec3(.2126, .7152, .0722)));
 		photo_grain = mix(1.0, clamp(value / max(.24, original_value), .55, 1.55), photo_strength);
 		vec3 color_detail = clamp(photo / max(.08, value), vec3(.72), vec3(1.25));
-		base *= mix(vec3(1.0), color_detail, photo_strength * .30) * mix(1.0,photo_grain,.66);
+		base *= mix(vec3(1.0), color_detail, photo_strength * .50) * mix(1.0,photo_grain,.87);
 	}
 	if (axes.y > .72 && (surface_role == 1 || surface_role == 4 || surface_role == 5)) {
 		float old_town = max(
@@ -543,13 +568,14 @@ void fragment() {
 		surface_rough = mix(.23,.66,bars);
 		SPECULAR = mix(.55,.32,bars);
 	}
+	float pavement_moisture = 0.0;
 	if (street_damp > 0.0 && axes.y > .55) {
 		float drainage = coarse_noise(plan * vec2(.65, .42)) * .67
 			+ coarse_noise(plan * .086) * .33;
-		float moisture = smoothstep(.52 - city_low_fog*.24, .76, drainage) * street_damp;
-		base *= 1.0 - moisture*.24;
-		surface_rough = mix(surface_rough, .34, moisture);
-		SPECULAR = mix(.35, .52, moisture);
+		pavement_moisture = smoothstep(.52 - city_low_fog * .24, .76, drainage) * street_damp;
+		base *= 1.0 - pavement_moisture * .32;
+		surface_rough = mix(surface_rough, .34, pavement_moisture);
+		SPECULAR = mix(.35, .52, pavement_moisture);
 	}
 	if (shutter && axes.y < .55) {
 		float rib = fract(world_position.y / .101);
@@ -559,13 +585,24 @@ void fragment() {
 		base *= .74 + fade * (lip*.17 - groove*.23);
 	}
 	if (photo_strength > .0 || civic_wall != 0) {
+		base *= mix(vec3(1.0), district_patina(plan), 1.0 - axes.y * .46);
 		vec2 paint_coords = axes.y > .65 ? plan : wall_coord;
 		float span = max(length(dFdx(paint_coords)),length(dFdy(paint_coords)));
 		float stroke = paint_strokes(paint_coords, axes.y > .65 ? 2.8 : 3.8, span);
 		float underpaint = coarse_noise(paint_coords*1.33+vec2(11.0,39.0));
 		float weather = coarse_noise(paint_coords*vec2(.73,.20));
-		vec3 glaze = mix(vec3(.87,.94,1.01),vec3(1.08,1.027,.93), underpaint);
-		base *= (1.0+stroke*.37+(weather-.5)*.115) * glaze;
+		vec3 glaze = mix(vec3(.84,.89,.86),vec3(1.06,1.008,.923), underpaint);
+		float grime = smoothstep(.46, .79, weather * .60 + underpaint * .40);
+		float damp = city_low_fog * mix(.04, .12, grime);
+		float streaks = 0.0;
+		if (axes.y < .55 && (finish_profile == 1 || finish_profile == 2 || civic_wall != 0)) {
+			float streak_mask = coarse_noise(wall_coord * vec2(3.4, .29));
+			float erosion = coarse_noise(wall_coord * vec2(.68, .85) + vec2(31.0, 12.0));
+			streaks = smoothstep(.57, .86, streak_mask) * smoothstep(.32, .75, erosion)
+				* (1.0 - smoothstep(.14, .49, span));
+		}
+		base *= (1.0 + stroke * .13 - grime * .22 - damp - streaks * .18) * glaze;
+		surface_rough = mix(surface_rough, .58, city_low_fog * grime * .26);
 	}
 	ALBEDO = base;
 	vec3 spill_light = vec3(0.0);
@@ -576,7 +613,10 @@ void fragment() {
 			float height_delta = abs(world_position.y-light_ground);
 			float lamp_falloff = 1.0-smoothstep(2.4,10.5,height_delta);
 			float strength = spill.r * lamp_falloff * smoothstep(.12,.86,city_night);
-			spill_light = base * vec3(.93,.47,.21) * strength * mix(.32,.68,axes.y);
+			vec3 amber = mix(vec3(.96, .53, .26), vec3(.88, .58, .36), city_low_fog);
+			float grazing = 1.0 - clamp(abs(dot(normalize(NORMAL), VIEW)), 0.0, 1.0);
+			float sheen = pavement_moisture * grazing * grazing;
+			spill_light = (base * mix(.32, .68, axes.y) + vec3(.08 * sheen)) * amber * strength;
 		}
 	}
 	EMISSION = base * material_glow + window_light + spill_light;

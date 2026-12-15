@@ -2,8 +2,13 @@ extends RefCounted
 
 const BUILDING_LAYER := 8
 const HANGING_SPACING := 110.0
+const WALL_RETRY_MS := 3000
 const HANGING := preload("res://city/civic/wall_hanging.gdshader")
-const NOTICE := preload("res://city/civic/print_roofs_painted.png")
+const PRINTS := [
+	preload("res://city/civic/print_river_painted.png"),
+	preload("res://city/civic/print_roofs_painted.png"),
+	preload("res://city/civic/print_dusk_painted.png"),
+]
 const CLOTH := preload("res://city/civic/republic_flag_painted.png")
 const PAINTS := [
 	preload("res://city/civic/mural_miljacka.png"),
@@ -16,19 +21,27 @@ const SITES := [
 	[Vector3(-2485,36,744), 0, Vector2(3.9,1.87)],
 	[Vector3(-1458,59.8,-1078), 2, Vector2(3.7,1.78)],
 	[Vector3(419,79.3,354), 1, Vector2(3.8,1.82)],
+	[Vector3(-1721,43.9,176), 0, Vector2(3.0,1.64)],
+	[Vector3(-5124,15.2,850), 2, Vector2(3.1,1.72)],
+	[Vector3(-9780,-1.8,2734), 2, Vector2(3.15,1.62)],
 ]
 
 
-static func place_nearby(parent: Node3D, player_position: Vector3, placed: Dictionary) -> void:
+static func place_nearby(parent: Node3D, player_position: Vector3, placed: Dictionary, retries: Dictionary) -> void:
+	var now := Time.get_ticks_msec()
 	for i in SITES.size():
 		var site: Array = SITES[i]
 		var anchor: Vector3 = site[0]
-		if placed.has(i) or Vector2(anchor.x-player_position.x,anchor.z-player_position.z).length_squared() > 100.0*100.0:
+		if placed.has(i) or now < int(retries.get(i, 0)) \
+				or Vector2(anchor.x-player_position.x,anchor.z-player_position.z).length_squared() > 100.0*100.0:
 			continue
 		var wall := _find_wall(parent.get_world_3d().direct_space_state, anchor, site[2])
-		if not wall.is_empty():
-			placed[i] = _paint(parent, wall.position, wall.normal, site[2], PAINTS[site[1]])
-			_add_hanging(parent, wall, site[2], i % 2 == 0)
+		if wall.is_empty():
+			retries[i] = now + WALL_RETRY_MS
+			continue
+		retries.erase(i)
+		placed[i] = _paint(parent, wall.position, wall.normal, site[2], PAINTS[site[1]])
+		_add_hanging(parent, wall, site[2], i < 5 and i % 2 == 0, PRINTS[site[1]])
 
 
 static func _find_wall(space: PhysicsDirectSpaceState3D, at: Vector3, size: Vector2) -> Dictionary:
@@ -77,8 +90,8 @@ static func _paint(parent: Node3D, at: Vector3, normal: Vector3, size: Vector2, 
 	pigment.roughness = 1.0
 	pigment.emission_enabled = true
 	pigment.emission_texture = art
-	pigment.emission_energy_multiplier = .09
-	pigment.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	pigment.emission_energy_multiplier = .035
+	pigment.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 	pigment.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	pigment.alpha_scissor_threshold = .42
 	pigment.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -91,7 +104,7 @@ static func _paint(parent: Node3D, at: Vector3, normal: Vector3, size: Vector2, 
 	return mural
 
 
-static func _add_hanging(parent: Node3D, wall: Dictionary, mural_size: Vector2, cloth: bool) -> void:
+static func _add_hanging(parent: Node3D, wall: Dictionary, mural_size: Vector2, cloth: bool, artwork: Texture2D) -> void:
 	var position: Vector3 = wall.position
 	for existing in parent.get_tree().get_nodes_in_group("animated_wall_hangings"):
 		if existing.get_parent() == parent and existing.global_position.distance_squared_to(position) < HANGING_SPACING ** 2:
@@ -112,7 +125,7 @@ static func _add_hanging(parent: Node3D, wall: Dictionary, mural_size: Vector2, 
 		quad.subdivide_depth = 7
 		var material := ShaderMaterial.new()
 		material.shader = HANGING
-		material.set_shader_parameter("design", CLOTH if cloth else NOTICE)
+		material.set_shader_parameter("design", CLOTH if cloth else artwork)
 		material.set_shader_parameter("motion", .043 if cloth else .018)
 		material.set_shader_parameter("hanging_size", size)
 		material.set_shader_parameter("wind_phase", float(posmod(hash(Vector2(at.x, at.z)), 1000)) * TAU / 1000.0)

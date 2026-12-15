@@ -22,9 +22,9 @@ void sky() {
 	vec3 view = normalize(EYEDIR);
 	float height = max(view.y, 0.0);
 	float twilight = 4.0 * night_amount * (1.0 - night_amount);
-	vec3 horizon = mix(vec3(.49, .51, .47), vec3(.071, .090, .123), night_amount);
-	horizon += vec3(.16, .070, .025) * twilight;
-	vec3 upper = mix(vec3(.205, .245, .262), vec3(.016, .024, .041), night_amount);
+	vec3 horizon = mix(vec3(.39, .387, .353), vec3(.052, .067, .087), night_amount);
+	horizon += vec3(.092, .049, .026) * twilight;
+	vec3 upper = mix(vec3(.142, .171, .184), vec3(.012, .018, .027), night_amount);
 	vec3 sky_color = mix(horizon, upper, pow(height, .48));
 	float facing_sun = max(0.0, dot(view, normalize(sun_direction)));
 	float sun_disk = smoothstep(.99973, .99988, facing_sun);
@@ -32,18 +32,24 @@ void sky() {
 	float breeze = AT_CUBEMAP_PASS ? 0.0 : TIME * .005;
 	vec2 drift = view.xz * (3.0 / max(view.y + .43, .30)) + vec2(breeze, -breeze * .27);
 	vec2 stretched = vec2(drift.x * .69 + drift.y * .18, drift.y * 1.56);
-	float bank = haze_noise(stretched) * .62 + haze_noise(stretched * 2.2) * .28 + haze_noise(stretched * 5.0) * .10;
+	vec2 turbulent = stretched + vec2(haze_noise(stretched * .63 + 11.0),
+		haze_noise(stretched * .58 - 8.0)) * .72;
+	float bank = haze_noise(turbulent) * .49 + haze_noise(turbulent * 2.3) * .27
+		+ haze_noise(turbulent * 5.2) * .16 + haze_noise(turbulent * 11.0) * .08;
 	float cloud = smoothstep(.51 - overcast * .18, .68 - overcast * .13, bank) * smoothstep(.006, .16, height);
 	float light_edge = smoothstep(.025, .17, bank - haze_noise(stretched + vec2(-.13, .10)));
-	vec3 dark_cloud = mix(vec3(.20, .230, .221), vec3(.024, .034, .054), night_amount);
-	vec3 light_cloud = mix(vec3(.44, .455, .414), vec3(.066, .085, .117), night_amount);
+	vec3 dark_cloud = mix(vec3(.135, .155, .155), vec3(.021, .027, .037), night_amount);
+	vec3 light_cloud = mix(vec3(.355, .352, .313), vec3(.049, .067, .089), night_amount);
 	vec3 cloud_color = mix(dark_cloud, light_cloud, smoothstep(.45, .82, bank));
 	cloud_color += mix(vec3(.11, .086, .046), vec3(.013, .020, .031), night_amount) *
 		light_edge * (.38 + .62 * pow(facing_sun, 4.0));
 	vec3 shade = mix(sky_color + glow, cloud_color, cloud * .92);
+	float storm_cover = max(cloud, overcast * .74);
 	vec3 disk = mix(vec3(.46, .36, .23), vec3(.43, .53, .69), night_amount);
-	vec3 mist = mix(vec3(.45, .475, .438), vec3(.091, .123, .165), night_amount);
-	float horizon_haze = (1.0 - smoothstep(.005, .51, height)) * mix(.25, .18, night_amount);
-	COLOR = mix(shade + sun_disk * disk * (1.0 - max(cloud, overcast * .56) * .83),
-		mist, mix(horizon_haze, .89, low_fog));
+	vec3 mist = mix(vec3(.411, .404, .366), vec3(.091, .108, .129), night_amount);
+	float horizon_haze = (1.0 - smoothstep(.005, .51, height)) * mix(.32, .21, night_amount);
+	float skyline_bands = haze_noise(view.xz * 6.4 + vec2(3.7, 8.5));
+	mist *= 1.0 + (skyline_bands - .5) * (1.0 - smoothstep(.0, .39, height)) * .12;
+	COLOR = mix(shade + sun_disk * disk * (1.0 - storm_cover * .88) * (1.0 - low_fog),
+		mist, mix(horizon_haze, .96, low_fog));
 }

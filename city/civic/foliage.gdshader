@@ -37,7 +37,9 @@ void fragment() {
 	vec4 leaf = mix(stepped,precise,smoothstep(.66,1.42,footprint));
 	vec3 painted = leaf.rgb * COLOR.rgb;
 	float value = dot(painted,vec3(.2126,.7152,.0722));
-	ALBEDO = mix(painted, value*vec3(.86,1.05,.90), .32);
+	float dry_leaf = smoothstep(.08, .51, value) * smoothstep(.22, .96, UV.y);
+	vec3 antique_green = mix(vec3(.87, 1.02, .89), vec3(1.12, 1.01, .81), dry_leaf);
+	ALBEDO = mix(painted, value * antique_green, .29);
 	float petals = smoothstep(.07,.38,painted.r - painted.b) * smoothstep(.6,.95,painted.r / max(.01,painted.g));
 	EMISSION = painted * petals * petal_bounce;
 	ALPHA = leaf.a * (1.0 - smoothstep(fade_start, fade_end, camera_distance));

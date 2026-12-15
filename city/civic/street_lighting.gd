@@ -139,7 +139,7 @@ func _process(delta: float) -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.physical_keycode == KEY_R and event.pressed and not event.echo \
-			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not player.gear.is_deployed():
 		cut_requested = true
 		get_viewport().set_input_as_handled()
 
@@ -181,7 +181,7 @@ func _physics_process(delta: float) -> void:
 			_update_switch_visual(active_switch)
 			refresh = 0.0
 		var target := player.global_position + Vector3.UP * (.8 if player.sneaking else 1.15)
-		player_in_lamplight = player.gear.lamp.visible or is_lamplit(target)
+		player_in_lamplight = player.gear.lamp_exposes_player() or is_lamplit(target)
 		sample_time = .12
 	cut_requested = false
 
@@ -192,7 +192,7 @@ func tracks_player_exposure() -> bool:
 
 
 func switch_prompt() -> String:
-	if active_switch == null:
+	if player.gear.is_deployed() or active_switch == null:
 		return ""
 	if active_switch.remaining > 0.0:
 		return "Lamp dark · %ds" % ceili(active_switch.remaining)

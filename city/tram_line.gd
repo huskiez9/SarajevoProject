@@ -2,6 +2,20 @@ extends Node3D
 
 const Custody := preload("res://city/civic/custody_cell.gd")
 const Art := preload("res://city/art.gd")
+const FINISH := preload("res://city/tram_finish.gdshader")
+const FINISH_TILES := {
+	"ashlar": preload("res://city/materials/ashlar.png"),
+	"concrete": preload("res://city/materials/concrete.png"),
+	"copper": preload("res://city/materials/copper.png"),
+	"oak": preload("res://city/materials/oak.png"),
+	"setts": preload("res://city/materials/setts.png"),
+}
+const STOP_STYLES := {
+	"old_town": [Color("#745646"), "STARI GRAD", "Baščaršija  /  Vijećnica", "oak", "setts"],
+	"civic": [Color("#606b68"), "CENTAR", "Museums  /  City centre", "copper", "ashlar"],
+	"west": [Color("#566568"), "NOVI GRAD", "Otoka  /  Stup", "copper", "concrete"],
+	"outer": [Color("#606b52"), "ILIDŽA", "Ilidža  /  Bulevar", "oak", "concrete"],
+}
 const RAILS := preload("res://city/tram_line_3.glb")
 const WALK_LAYER := 1
 const TRAM_LAYER := 4
@@ -26,6 +40,7 @@ var arrival_tram: PathFollow3D
 var departure_elapsed := 0.0
 var atmosphere: Node
 var rider: CharacterBody3D
+var finishes: Dictionary[String, ShaderMaterial] = {}
 
 func service_open() -> bool:
 	return not is_instance_valid(atmosphere) or not atmosphere.is_night()
@@ -277,34 +292,79 @@ func safe_exit(car: int, player: CharacterBody3D) -> Dictionary:
 			return {"position": location}
 	return {}
 
+func _finish(tile: String, tint: Color, wear: float, metal: float, scale: float) -> ShaderMaterial:
+	var key := "%s:%s:%.3f:%.3f:%.3f" % [tile, tint.to_html(), wear, metal, scale]
+	if not finishes.has(key):
+		var material := ShaderMaterial.new()
+		material.shader = FINISH
+		material.set_shader_parameter("finish", FINISH_TILES[tile])
+		material.set_shader_parameter("paint", tint)
+		material.set_shader_parameter("weathering", wear)
+		material.set_shader_parameter("metal", metal)
+		material.set_shader_parameter("tile_meters", scale)
+		finishes[key] = material
+	return finishes[key]
+
+
+func _stop_style(stop: Dictionary) -> Array:
+	var east: float = stop.position.x
+	if east > -630.0:
+		return STOP_STYLES.old_town
+	if east > -3300.0:
+		return STOP_STYLES.civic
+	if east < -8700.0:
+		return STOP_STYLES.outer
+	return STOP_STYLES.west
+
+
 func _build_stop(stop: Dictionary, heading: Basis) -> void:
 	var station := Node3D.new()
 	station.position = stop.position
 	station.basis = heading
 	add_child(station)
 	stop["shelter"] = station
-	var iron := Art.paint("Metal")
-	var seat := Art.paint("DarkWood")
-	var stone := Art.paint("LedgeStone")
+	var style := _stop_style(stop)
+	var iron := _finish("copper", style[0], .64, .38, .81)
+	var seat := _finish(style[3], Color("#766555"), .80, .03, 1.18)
+	var stone := _finish(style[4], Color("#9b9180"), .79, .0, 1.75)
+	var trim := _finish("copper", Color("#ad9a75"), .61, .24, .82)
 	var side: int = stop.side
 	var depth: float = stop.foundation_depth
 	_solid_box(station,Vector3(1.46,depth,6.45),Vector3(0,-depth*.5,0),stone)
 	_solid_box(station,Vector3(.15,2.39,4.3),Vector3(side*.62,1.19,0),iron)
-	_solid_box(station,Vector3(1.45,.16,4.45),Vector3(0,2.37,0),Art.paint("Copper"))
+	_solid_box(station,Vector3(1.45,.16,4.45),Vector3(0,2.37,0),iron)
+	for z in [-1.28, 0.0, 1.28]:
+		_piece(station, Vector3(1.38,.034,.038), Vector3(0,2.27,z),trim)
 	for z in [-2.08,2.08]:
 		_solid_box(station,Vector3(.11,2.29,.11),Vector3(-side*.58,1.145,z),iron)
 	_solid_box(station,Vector3(.39,.11,2.0),Vector3(side*.35,.49,0),seat)
 	for z in [-.76,.76]:
 		_solid_box(station,Vector3(.21,.49,.16),Vector3(side*.36,.245,z),iron)
+	_piece(station, Vector3(.032,.35,3.30), Vector3(side*.305,2.17,0), iron)
+	_piece(station, Vector3(.021,.57,1.26), Vector3(side*.525,1.20,-1.26), trim)
+	var notice := Label3D.new()
+	notice.visibility_range_end = 40.0
+	notice.font = Art.STREET_FONT
+	notice.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	notice.text = "%s\n%s\nLINE 3 · TRAMVAJ" % [style[1], style[2]]
+	notice.font_size = 33
+	notice.pixel_size = .0026
+	notice.modulate = Color("#ead7b0")
+	notice.outline_modulate = Color("#483b2e")
+	notice.position = Vector3(side*.505,1.20,-1.26)
+	notice.rotation.y = -side*PI*.5
+	station.add_child(notice)
 	var sign := Label3D.new()
+	sign.visibility_range_end = 85.0
 	sign.font = Art.STREET_FONT
-	sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 	sign.text = "3  ·  " + stop.name
 	sign.font_size = 44
-	sign.pixel_size = .005
+	var sign_width := Art.STREET_FONT.get_string_size(sign.text, HORIZONTAL_ALIGNMENT_LEFT, -1, sign.font_size).x
+	sign.pixel_size = minf(.005, 3.10 / maxf(1.0, sign_width))
 	sign.modulate = Color("#ccba93")
 	sign.outline_modulate = Color("#352b24")
-	sign.position = Vector3(-side*.15,2.17,0)
+	sign.position = Vector3(side*.282,2.17,0)
 	sign.rotation.y = -side*PI*.5
 	sign.double_sided = true
 	station.add_child(sign)
@@ -314,15 +374,21 @@ func _solid_box(root: Node3D, size: Vector3, at: Vector3, material: Material) ->
 	prop.create_convex_collision()
 
 func _build_car(train: Node3D, number: int, service_car := true) -> void:
-	var steel := Art.paint("TramSteel")
-	var wood := Art.paint("DarkWood")
-	var cream := Art.paint("BayPlaster")
-	var roof := Art.paint("Lead")
+	var steel := _finish("copper", Color("#414949"), .92, .49, .86)
+	var fleet := [Color("#82433a"), Color("#626d5c"), Color("#765044")]
+	var bodywork := _finish("copper", fleet[number % fleet.size()], .76, .28, 1.15)
+	var wood := _finish("oak", Color("#6d5240"), .78, .0, 1.02)
+	var cream := _finish("copper", Color("#c5b392"), .63, .15, 1.3)
+	var roof := _finish("concrete", Color("#6e6e65"), .85, .12, 1.4)
 	_piece(train, Vector3(2.12, .4, 7.3), Vector3(0,.53,0), steel)
+	var headlamp := _signal_material(Color("#ead19b"), Color("#af7438"))
+	var tail_lamp := _signal_material(Color("#aa5447"), Color("#762a1f"))
 	var glazing := StandardMaterial3D.new()
 	glazing.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glazing.albedo_color = Color(.43,.60,.57,.31)
-	glazing.roughness = .22
+	glazing.albedo_color = Color(.56,.63,.58,.38)
+	glazing.albedo_texture = Art.texture_file("historic_glass")
+	glazing.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	glazing.roughness = .38
 	if service_car:
 		var body := AnimatableBody3D.new()
 		body.sync_to_physics = false
@@ -339,17 +405,17 @@ func _build_car(train: Node3D, number: int, service_car := true) -> void:
 	var leaves: Array[Node3D] = []
 	for side in [-1,1]:
 		for z in [-2.04,2.04]:
-			_piece(train,Vector3(.12,.83,2.97),Vector3(side*.97,1.14,z),wood)
+			_piece(train,Vector3(.12,.83,2.97),Vector3(side*.97,1.14,z),bodywork)
 			_piece(train,Vector3(.035,.91,2.97),Vector3(side*.97,2.07,z),glazing)
 			_piece(train,Vector3(.36,.13,2.65),Vector3(side*.67,1.15,z),cream)
 			_piece(train,Vector3(.068,.42,2.65),Vector3(side*.83,1.39,z),wood)
-		_piece(train,Vector3(1.97,.87,.09),Vector3(0,1.14,side*3.52),wood)
+		_piece(train,Vector3(1.97,.87,.09),Vector3(0,1.14,side*3.52),bodywork)
 		_piece(train,Vector3(1.94,.95,.034),Vector3(0,2.07,side*3.52),glazing)
 		for direction in [-1,1]:
 			var door := Node3D.new()
 			door.position = Vector3(side*.98,0,direction*.27)
 			train.add_child(door)
-			_piece(door,Vector3(.095,1.00,.52),Vector3(0,1.22,0),wood)
+			_piece(door,Vector3(.095,1.00,.52),Vector3(0,1.22,0),bodywork)
 			_piece(door,Vector3(.058,.69,.45),Vector3(0,2.04,0),glazing)
 			_piece(door,Vector3(.10,.93,.048),Vector3(0,2.07,direction*.23),cream)
 			leaves.append(door)
@@ -366,11 +432,9 @@ func _build_car(train: Node3D, number: int, service_car := true) -> void:
 			_piece(train, Vector3(.062, .13, 2.95), Vector3(side*1.04,1.52,z), cream)
 		_piece(train, Vector3(.82, .16, .17), Vector3(0,2.35,side*3.54), wood)
 		for x in [-.66,.66]:
-			var lamp := StandardMaterial3D.new()
-			lamp.albedo_color = Color("#e6bd77")
-			lamp.emission_enabled = true
-			lamp.emission = Color("#b17e39")
-			_piece(train, Vector3(.19,.18,.087), Vector3(x,1.12,side*3.59), lamp)
+			var lamp := headlamp if side < 0 else tail_lamp
+			_piece(train, Vector3(.245,.227,.070), Vector3(x,1.12,side*3.56), steel)
+			_piece(train, Vector3(.177,.163,.065), Vector3(x,1.12,side*3.61), lamp)
 		for z in [-2.11,2.11]:
 			var wheel := MeshInstance3D.new()
 			var cylinder := CylinderMesh.new()
@@ -388,10 +452,12 @@ func _build_car(train: Node3D, number: int, service_car := true) -> void:
 		_piece(train,Vector3(1.42,.27,.07),Vector3(0,2.56,end*3.57),steel)
 		var sign := Label3D.new()
 		sign.font = Art.STREET_FONT
-		sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		sign.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		sign.visibility_range_end = 95.0
 		sign.text = "3  "+service
 		sign.font_size = 57
-		sign.pixel_size = .0025
+		var sign_width := Art.STREET_FONT.get_string_size(sign.text, HORIZONTAL_ALIGNMENT_LEFT, -1, sign.font_size).x
+		sign.pixel_size = minf(.0025, 1.33 / maxf(1.0, sign_width))
 		sign.modulate = Color("#d0b383")
 		sign.outline_size = 0
 		sign.position = Vector3(0,2.56,end*3.62)
@@ -399,6 +465,14 @@ func _build_car(train: Node3D, number: int, service_car := true) -> void:
 		train.add_child(sign)
 	var pole := _piece(train, Vector3(.05, 1.28, .05), Vector3(0,3.43,.20 if number%2==0 else -.20), steel)
 	pole.rotation.x = -.38
+
+func _signal_material(tint: Color, glow: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = tint
+	material.emission_enabled = true
+	material.emission = glow
+	return material
+
 
 func _piece(root: Node3D, size: Vector3, at: Vector3, material: Material) -> MeshInstance3D:
 	var box := BoxMesh.new()

@@ -26,7 +26,11 @@ void vertex() {
 
 void fragment() {
 	vec4 ink = texture(design, UV);
-	ALBEDO = ink.rgb;
+	vec2 margin = min(UV, 1.0 - UV);
+	float fray = 1.0 - smoothstep(.006, .065, min(margin.x, margin.y));
+	float paper = dot(ink.rgb, vec3(.2126, .7152, .0722));
+	ALBEDO = mix(ink.rgb, paper * vec3(1.05, 1.0, .87), .18 + fray * .25)
+		* (1.0 - fray * .14);
 	ALPHA = ink.a;
 	ALPHA_SCISSOR_THRESHOLD = .4;
 	ROUGHNESS = .94;

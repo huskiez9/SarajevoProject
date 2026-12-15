@@ -10,6 +10,7 @@ var interface_font := MenuArt.interface_font()
 
 
 func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	hide()
 
@@ -42,12 +43,12 @@ func _draw() -> void:
 	var car_width := minf(w*.61, 565.0*unit)
 	var car_height := car_width * .24
 
-	# The tram and the two cuts of color travel as a single composition.
+	# The tram and steel strip slide together.
 	draw_set_transform(origin, -atan2(h*.23,w*.91))
-	draw_colored_polygon(PackedVector2Array([
+	MenuArt.draw_travel_strip(self, PackedVector2Array([
 		Vector2(-car_width*.69,-car_height*.29), Vector2(car_width*.59,-car_height*.29),
 		Vector2(car_width*.49,car_height*.34), Vector2(-car_width*.78,car_height*.34)
-	]), MenuArt.PANEL.lightened(.06))
+	]))
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(-car_width*.58,car_height*.38), Vector2(car_width*.22,car_height*.38),
 		Vector2(car_width*.20,car_height*.43), Vector2(-car_width*.60,car_height*.43)
@@ -55,7 +56,7 @@ func _draw() -> void:
 	_draw_tram(car_width, car_height)
 	draw_set_transform(Vector2.ZERO)
 	_print_at("Line 3   /   5 KM", Vector2(left,h*.19), width, 19*unit, MenuArt.BRASS, interface_font)
-	_print_at(destination, Vector2(left,h*.265), width, 42*unit, MenuArt.PAPER)
+	_print_at(destination.to_upper(), Vector2(left,h*.265), width, 42*unit, MenuArt.STAMP_INK)
 	_print_at("Alight at " + station, Vector2(left,h*.84), width, 22*unit, MenuArt.PAPER, interface_font)
 
 

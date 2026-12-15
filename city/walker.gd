@@ -1,5 +1,7 @@
 extends CharacterBody3D
 
+const Stock := preload("res://city/civic/black_market_stock.gd")
+
 signal noise_emitted(origin: Vector3, radius: float)
 
 const WALK_SPEED := 4.2
@@ -153,6 +155,9 @@ func _physics_process(delta: float) -> void:
 		carries_swing_momentum = false
 		_fly(delta)
 		return
+	if is_instance_valid(gear) and gear.reel(delta):
+		carries_swing_momentum = true
+		return
 	if is_instance_valid(gear) and gear.climb(delta):
 		carries_swing_momentum = false
 		return
@@ -254,7 +259,7 @@ func _throw_pebble() -> bool:
 	var aim := -eyes.global_basis.z
 	aim.y = clampf(aim.y, -.48, .38)
 	pebble.global_position = eyes.global_position - Vector3.UP * .19
-	pebble_velocity = aim.normalized() * 11.5 + Vector3.UP * 1.0
+	pebble_velocity = aim.normalized() * (18.0 if gear.carries(Stock.SLING) else 11.5) + Vector3.UP * 1.0
 	pebble_cooldown = PEBBLE_COOLDOWN
 	pebble_life = 1.8
 	pebble.show()
@@ -279,6 +284,8 @@ func _advance_pebble(delta: float) -> void:
 		pebble_player.pitch_scale = randf_range(.90, 1.12)
 		pebble_player.play()
 		var radius := 4.0 if (hit.collider.collision_layer & 2) != 0 else PEBBLE_NOISE
+		if gear.carries(Stock.SLING):
+			radius *= 1.45
 		noise_emitted.emit(position_at_impact, radius)
 	elif pebble_life <= 0.0:
 		pebble.hide()

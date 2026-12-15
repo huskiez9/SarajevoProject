@@ -7,6 +7,7 @@ enum Purchase { BOUGHT, TOO_EXPENSIVE, SAVE_FAILED, ALREADY_OWNED }
 const SAVE_PATH := "user://inventory.cfg"
 const STARTING_CASH := 32
 const SLOT_COUNT := 3
+const Stock := preload("res://city/civic/black_market_stock.gd")
 const MarketUpgrades := preload("res://city/civic/market_upgrades.gd")
 const Heists := preload("res://city/civic/landmark_heists.gd")
 const HouseLoot := preload("res://city/civic/house_loot.gd")
@@ -20,11 +21,12 @@ var items: Dictionary[String, int] = {}
 var slots := PackedStringArray(Sprites.START_TOOLS)
 var claimed: Dictionary[String, bool] = {}
 var stolen: Dictionary[String, int] = {}
-var upgrades: Dictionary[String, bool] = {}
 var scored_night := 0
 var night_score := 0
 var previous_night_score := 0
 var current_day := 1
+var vendor_stocks: Dictionary = {}
+var vendor_night := 0
 
 
 func load_values() -> void:
@@ -38,8 +40,10 @@ func _apply_values(config: ConfigFile) -> void:
 	claimed.clear()
 	detained = config.get_value("inventory", "detained", false) == true
 	slots = PackedStringArray(Sprites.START_TOOLS)
-	for tool: String in Sprites.START_TOOLS:
-		items[tool] = 1
+	if not config.get_value("inventory", "starter_tools_initialized", false):
+		for tool: String in Sprites.START_TOOLS:
+			items[tool] = 1
+	cash = STARTING_CASH
 	var balance: Variant = config.get_value("inventory", "cash", STARTING_CASH)
 	if balance is int and balance >= 0:
 		cash = balance
@@ -81,12 +85,15 @@ func _apply_values(config: ConfigFile) -> void:
 	night_score = maxi(0, int(config.get_value("inventory", "night_score", legacy_score)))
 	previous_night_score = maxi(0, int(config.get_value("inventory", "previous_night_score", 0)))
 	current_day = maxi(1, int(config.get_value("inventory", "current_day", legacy_night + 1)))
-	upgrades.clear()
 	var saved_upgrades: Variant = config.get_value("inventory", "upgrades", {})
 	if saved_upgrades is Dictionary:
 		for id: String in MarketUpgrades.OFFERS:
 			if saved_upgrades.get(id, false) == true:
-				upgrades[id] = true
+				var item: String = MarketUpgrades.OFFERS[id].name
+				items[item] = maxi(1, items.get(item, 0))
+	vendor_night = int(config.get_value("inventory", "vendor_night", 0))
+	var saved_stock: Variant = config.get_value("inventory", "vendor_stocks", {})
+	vendor_stocks = saved_stock if saved_stock is Dictionary else {}
 	changed.emit()
 
 
@@ -143,28 +150,12 @@ func confiscate_cash() -> bool:
 	return true
 
 
-func buy_upgrade(id: String) -> Purchase:
-	if not MarketUpgrades.OFFERS.has(id):
-		return Purchase.SAVE_FAILED
-	if upgrades.has(id):
-		return Purchase.ALREADY_OWNED
-	var price: int = MarketUpgrades.OFFERS[id].price
-	if cash < price:
-		return Purchase.TOO_EXPENSIVE
-	var next := upgrades.duplicate()
-	next[id] = true
-	var config := _inventory_config(cash - price, items, slots, claimed)
-	config.set_value("inventory", "upgrades", next)
-	if not _write_config(config, working_path):
-		return Purchase.SAVE_FAILED
-	cash -= price
-	upgrades = next
-	changed.emit()
-	return Purchase.BOUGHT
-
-
 func earn_cash(id: String, amount: int) -> bool:
-	if amount <= 0 or claimed.has(id):
+	return amount > 0 and record_activity(id, amount)
+
+
+func record_activity(id: String, amount := 0) -> bool:
+	if amount < 0 or claimed.has(id):
 		return false
 	var next_claims := claimed.duplicate()
 	next_claims[id] = true
@@ -261,31 +252,75 @@ func advance_day(day: int) -> void:
 	_save(cash, items, slots, claimed)
 
 
-func sell_stolen() -> int:
-	var payout := stolen_value()
-	if payout <= 0:
-		return 0
-	var next_items := items.duplicate()
-	var next_slots := slots.duplicate()
-	for item in stolen:
-		var remaining: int = next_items[item] - stolen[item]
-		if remaining > 0:
-			next_items[item] = remaining
+func sell_price(item: String) -> int:
+	if Stock.GOODS.has(item):
+		return maxi(1, floori(float(Stock.GOODS[item][0]) * .55))
+	return resale_price(item)
+
+
+func buy_price(item: String) -> int:
+	if Stock.GOODS.has(item):
+		return int(Stock.GOODS[item][0])
+	return ceili(sell_price(item) * 1.6)
+
+
+func market_stock(site: int, night: int) -> Dictionary:
+	var saved: Variant = vendor_stocks.get(site)
+	if vendor_night == night and saved is Dictionary:
+		return saved.duplicate()
+	return Stock.restock()
+
+
+func trade(site: int, night: int, cart: Dictionary, buying: bool) -> Purchase:
+	if site < 0 or night < 1 or cart.is_empty():
+		return Purchase.SAVE_FAILED
+	var stock := market_stock(site, night)
+	var contents := items.duplicate()
+	var assigned := slots.duplicate()
+	var marked := stolen.duplicate()
+	var total := 0
+	for item: String in cart:
+		var count: int = cart[item]
+		if count <= 0 or count > int(stock.get(item, 0) if buying else contents.get(item, 0)):
+			return Purchase.SAVE_FAILED
+		total += count * (buy_price(item) if buying else sell_price(item))
+		if buying:
+			contents[item] = int(contents.get(item, 0)) + count
+			stock[item] -= count
+			if stock[item] == 0:
+				stock.erase(item)
 		else:
-			next_items.erase(item)
-			var slot := next_slots.find(item)
-			if slot >= 0:
-				next_slots[slot] = ""
-	var config := _inventory_config(cash + payout, next_items, next_slots, claimed)
-	config.set_value("inventory", "stolen", {})
+			stock[item] = int(stock.get(item, 0)) + count
+			contents[item] -= count
+			var still_stolen := maxi(0, int(marked.get(item, 0)) - count)
+			if still_stolen > 0:
+				marked[item] = still_stolen
+			else:
+				marked.erase(item)
+			if contents[item] == 0:
+				contents.erase(item)
+				var slot := assigned.find(item)
+				if slot >= 0:
+					assigned[slot] = ""
+	var balance := cash + (-total if buying else total)
+	if balance < 0:
+		return Purchase.TOO_EXPENSIVE
+	var next_vendors := vendor_stocks.duplicate() if vendor_night == night else {}
+	next_vendors[site] = stock
+	var config := _inventory_config(balance, contents, assigned, claimed)
+	config.set_value("inventory", "stolen", marked)
+	config.set_value("inventory", "vendor_night", night)
+	config.set_value("inventory", "vendor_stocks", next_vendors)
 	if not _write_config(config, working_path):
-		return -1
-	cash += payout
-	items = next_items
-	slots = next_slots
-	stolen.clear()
+		return Purchase.SAVE_FAILED
+	cash = balance
+	items = contents
+	slots = assigned
+	stolen = marked
+	vendor_night = night
+	vendor_stocks = next_vendors
 	changed.emit()
-	return payout
+	return Purchase.BOUGHT
 
 
 func list_saves() -> Array[Dictionary]:
@@ -350,7 +385,8 @@ func _inventory_config(balance: int, contents: Dictionary, assigned: PackedStrin
 	config.set_value("inventory", "slots", assigned)
 	config.set_value("inventory", "starter_tools_initialized", true)
 	config.set_value("inventory", "claimed", collected)
-	config.set_value("inventory", "upgrades", upgrades)
+	config.set_value("inventory", "vendor_night", vendor_night)
+	config.set_value("inventory", "vendor_stocks", vendor_stocks)
 	config.set_value("inventory", "stolen", stolen)
 	config.set_value("inventory", "scored_night", scored_night)
 	config.set_value("inventory", "night_score", night_score)

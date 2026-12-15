@@ -7,7 +7,6 @@ const COMPATIBILITY_RADIUS := 1
 const STREAM_INTERVAL := .065
 const VIEW_REFRESH_DISTANCE := 110.0
 const VIEW_UNLOAD_MARGIN := 155.0
-const TITLE_MIN_DISTANCE := 1400.0
 const DISTRICT_PATH := "res://city/districts/"
 const ARCHITECTURE_PATH := "res://city/architecture/"
 const FRONTAGE_PATH := "res://city/frontages/"
@@ -26,7 +25,7 @@ const GameMenu := preload("res://city/ui/game_menu.gd")
 const Hotbar := preload("res://city/civic/hotbar.gd")
 const HudSettings := preload("res://city/ui/hud_settings.gd")
 const Gear := preload("res://city/player_gear.gd")
-const ToolSprites := preload("res://city/ui/tool_sprites.gd")
+const Stock := preload("res://city/civic/black_market_stock.gd")
 const NightHouses := preload("res://city/civic/night_houses.gd")
 const Inventory := preload("res://city/ui/inventory.gd")
 const ContextHud := preload("res://city/ui/context_hud.gd")
@@ -189,6 +188,7 @@ func _add_hud() -> void:
 	gear = Gear.new()
 	gear.name = "Tools"
 	gear.player = player
+	gear.inventory = inventory
 	player.add_child(gear)
 	player.gear = gear
 	houses = NightHouses.new()
@@ -217,7 +217,7 @@ func _add_hud() -> void:
 	atmosphere.night_started.connect(func() -> void:
 		dusk_bell.play()
 		context.show_notice("Nightfall · Markets open · Rooftop caches available", 6.0))
-	atmosphere.fog_arrived.connect(func() -> void: context.show_notice("Mist rolling in · Nightfall in 2 min", 6.0))
+	atmosphere.fog_arrived.connect(func() -> void: context.show_notice("Mist rolling in · M  Find your scouting target", 6.0))
 	var minimap := Minimap.new()
 	minimap.name = "Minimap"
 	minimap.player = player
@@ -237,13 +237,6 @@ func _add_hud() -> void:
 	layer.name = "Menus"
 	layer.layer = $Controls.layer + 1
 	add_child(layer)
-	var camera := Camera3D.new()
-	camera.name = "TitleCamera"
-	camera.position = Vector3(751, 219, -575)
-	camera.fov = 57.0
-	camera.far = maxf(TITLE_MIN_DISTANCE, camera_distance)
-	add_child(camera)
-	camera.look_at(Vector3(-82, 70, -76))
 	var menu := GameMenu.new()
 	menu.name = "GameMenu"
 	menu.player = player
@@ -258,7 +251,6 @@ func _add_hud() -> void:
 	menu.release_custody = _release_custody
 	menu.travel_stop = _fast_travel_stop
 	menu.hotbar = hotbar
-	menu.title_camera = camera
 	menu.start_in_menu = start_in_menu
 	menu.atmosphere = atmosphere
 	menu.inventory = inventory
@@ -302,9 +294,6 @@ func _apply_render_distance(meters: int) -> void:
 	$Player/Eyes.far = camera_distance
 	$EveningSun.directional_shadow_max_distance = minf(
 		HudSettings.GRAPHICS[graphics.graphics_level].shadow_distance, camera_distance * .15)
-	var title_camera := get_node_or_null("TitleCamera") as Camera3D
-	if title_camera != null:
-		title_camera.far = maxf(TITLE_MIN_DISTANCE, camera_distance)
 	if changed and not loaded.is_empty():
 		view_update.start()
 
@@ -319,7 +308,7 @@ func _process(delta: float) -> void:
 	if activity.is_empty():
 		activity = houses.prompt if houses.blocks_market() else market.market_prompt()
 	var courier := deliveries.prompt()
-	if not courier.is_empty() and (activity.is_empty() or courier.begins_with("Y  ")):
+	if not courier.is_empty() and not houses.blocks_market() and (activity.is_empty() or courier.begins_with("Y  ")):
 		activity = courier
 	if activity.is_empty() and not houses.blocks_market():
 		activity = gear.prompt()
@@ -333,13 +322,24 @@ func _process(delta: float) -> void:
 			activity = lamp_action
 		else:
 			activity += "   ·   " + lamp_action
+	var phase := "MIST IN"
+	var phase_end := Atmosphere.DAY_LENGTH
+	if atmosphere.is_night():
+		phase = "DAWN IN"
+		phase_end = Atmosphere.CYCLE_LENGTH
+	elif atmosphere.is_mist():
+		phase = "NIGHT IN"
+		phase_end = Atmosphere.NIGHT_START
+	var progress := houses.lock_progress if houses.enabled and not houses.transitioning and not houses.caught else 0.0
+	context.set_phase(phase, maxi(0, ceili(phase_end - atmosphere.elapsed)), progress)
 	context.set_action(activity)
-	context.set_market_offer(houses.market_offer())
 	var exposure := -1
 	if street_lighting.tracks_player_exposure() and not houses.transitioning and not houses.caught:
 		exposure = int(street_lighting.player_in_lamplight)
-	context.set_exposure(exposure)
-	context.set_aiming(gear.item == ToolSprites.GRAPPLE and not gear.indoor and not player.flying and player.tram_car < 0)
+	var mist_cover := exposure >= 0 and atmosphere.fog_amount >= .25
+	var suspicion := houses.player_suspicion if houses.enabled and not houses.transitioning and not houses.caught else 0.0
+	context.set_stealth_status(exposure, mist_cover, suspicion)
+	context.set_aiming(Stock.is_hook(gear.item) and not gear.indoor and not player.flying and player.tram_car < 0)
 	if not gear.message.is_empty():
 		context.show_notice(gear.message, 3.6)
 		gear.message = ""
@@ -674,7 +674,7 @@ func _enter_custody() -> void:
 	custody_room = Custody.build(self)
 	houses.play_jail_latch()
 	_land_player(custody_room.position + Vector3(.38, .12, 1.72))
-	houses.retry_after_capture()
+	houses.reset_street_state()
 	gear.set_indoor(true)
 	gear.set_process_unhandled_input(false)
 	var eyes := $Player/Eyes as Camera3D
@@ -744,7 +744,8 @@ func _checkpoint() -> Dictionary:
 	elif player.is_on_floor() and not player.flying and player.tram_car < 0:
 		location = player.global_position
 	return {"position": location, "yaw": player.rotation.y, "elapsed": atmosphere.elapsed,
-		"day": atmosphere.day_number, "mist_cycle": true}
+		"day": atmosphere.day_number, "mist_cycle": true,
+		"courier_route": deliveries.active, "courier_day": deliveries.accepted_day}
 
 
 func _restore_checkpoint(config: ConfigFile, apply_inventory: Callable) -> bool:
@@ -764,6 +765,9 @@ func _restore_checkpoint(config: ConfigFile, apply_inventory: Callable) -> bool:
 			clock += atmosphere.MIST_LENGTH
 		atmosphere.elapsed = fposmod(clock, atmosphere.CYCLE_LENGTH)
 		atmosphere._apply()
+		houses.reset_street_state()
+		deliveries.restore_assignment(config.get_value("world", "courier_route", -1),
+			config.get_value("world", "courier_day", 0))
 		player.reset_physics_interpolation()
 	_finish_relocation(state)
 	return restored

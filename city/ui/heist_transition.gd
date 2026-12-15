@@ -8,6 +8,7 @@ var type := Art.display_font()
 
 
 func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	hide()
 
@@ -35,18 +36,19 @@ func _draw() -> void:
 	var t := smoothstep(0.0,1.0,elapsed)
 	var at := Vector2(lerpf(w*.12,w*.87,t),lerpf(h*.71,h*.42,t))
 	draw_set_transform(at,-atan2(h*.29,w*.75),Vector2.ONE*unit)
-	draw_colored_polygon(PackedVector2Array([
+	Art.draw_travel_strip(self, PackedVector2Array([
 		Vector2(-350,-18),Vector2(82,-18),Vector2(109,24),Vector2(-318,24)
-	]), Art.PANEL.lightened(.06))
+	]))
 	draw_line(Vector2(-245,36),Vector2(52,36),Art.BRASS,2.0,true)
 	_draw_runner()
 	draw_set_transform(Vector2.ZERO)
 	var width := w*.84
 	var points := maxi(12,roundi(39*unit))
-	var text_width := type.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,points).x
+	var label := title.to_upper()
+	var text_width := type.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,points).x
 	if text_width > width:
 		points = maxi(12,floori(points*width/text_width))
-	draw_string(type,Vector2(w*.08,h*.19),title,HORIZONTAL_ALIGNMENT_LEFT,width,points,Art.PAPER)
+	draw_string(type,Vector2(w*.08,h*.19),label,HORIZONTAL_ALIGNMENT_LEFT,width,points,Art.STAMP_INK)
 
 
 func _draw_runner() -> void:

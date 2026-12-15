@@ -5,6 +5,7 @@ const Inventory := preload("res://city/ui/inventory.gd")
 const Sprites := preload("res://city/ui/item_sprites.gd")
 const ItemSlot := preload("res://city/ui/item_slot.gd")
 const GRID_COLUMNS := 6
+const GRID_GAP := 4.0
 const MINIMUM_CELLS := 18
 
 var inventory: Inventory
@@ -12,6 +13,8 @@ var products: Array
 var stall_id := -1
 var night_number := 0
 var cell_size := 46.0
+var preferred_cell_size := 46.0
+var grid_columns := GRID_COLUMNS
 var selected_item := ""
 var wallet: Label
 var shop_rows: VBoxContainer
@@ -29,19 +32,20 @@ func setup(model: Inventory, stock: Array = [], stall := -1,
 	stall_id = stall
 	night_number = night
 	cell_size = slot_size
-	custom_minimum_size.x = 315.0
+	preferred_cell_size = slot_size
 	add_theme_constant_override("separation", 8)
 	wallet = Label.new()
 	add_child(wallet)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.follow_focus = true
 	if products.is_empty():
 		_section("Backpack")
 		grid = GridContainer.new()
 		quickbar = HBoxContainer.new()
 		selection = Label.new()
 		scroll.custom_minimum_size.y = list_height
-		grid.columns = GRID_COLUMNS
+		grid.columns = grid_columns
 		grid.add_theme_constant_override("h_separation", 4)
 		grid.add_theme_constant_override("v_separation", 4)
 		scroll.add_child(grid)
@@ -52,13 +56,14 @@ func setup(model: Inventory, stock: Array = [], stall := -1,
 		selection.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		add_child(selection)
 		var help := Label.new()
-		help.text = "Drag items to slots, or select and press 1–3"
+		help.text = "Drag to a quick slot or select an item and press 1–3"
+		help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		help.add_theme_font_size_override("font_size", 12)
 		help.modulate = MenuArt.PAPER
 		add_child(help)
 	else:
 		shop_rows = VBoxContainer.new()
-		scroll.custom_minimum_size.y = maxf(46.0 * products.size(), list_height * .75)
+		scroll.custom_minimum_size.y = clampf(46.0 * products.size(), list_height * .75, list_height)
 		shop_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		shop_rows.add_theme_constant_override("separation", 5)
 		scroll.add_child(shop_rows)
@@ -68,6 +73,33 @@ func setup(model: Inventory, stock: Array = [], stall := -1,
 	feedback.add_theme_color_override("font_color", MenuArt.BRASS)
 	add_child(feedback)
 	_refresh()
+
+
+func set_available_width(width: float) -> void:
+	if not is_instance_valid(grid):
+		return
+	var columns := clampi(floori((width + GRID_GAP) / (46.0 + GRID_GAP)), 3, GRID_COLUMNS)
+	var next_size := clampf(floorf((width - GRID_GAP * (columns - 1)) / columns), 33.0, preferred_cell_size)
+	if columns != grid_columns:
+		grid_columns = columns
+		grid.columns = columns
+		cell_size = next_size
+		_refresh()
+	elif next_size != cell_size:
+		cell_size = next_size
+		for row: Container in [grid, quickbar]:
+			for cell: ItemSlot in row.get_children():
+				cell.custom_minimum_size = Vector2.ONE * cell_size
+
+
+func focus_primary() -> bool:
+	var entries: Array[Node] = grid.get_children() if is_instance_valid(grid) else shop_rows.get_children()
+	for entry: Control in entries:
+		var button := (entry if is_instance_valid(grid) else entry.get_child(1)) as Button
+		if is_instance_valid(button) and button.focus_mode != Control.FOCUS_NONE and not button.disabled:
+			button.grab_focus()
+			return true
+	return false
 
 
 func buy_product(index: int) -> void:
@@ -134,22 +166,32 @@ func _refresh() -> void:
 			_shop_row(i)
 		return
 	var scroll_position := scroll.scroll_vertical
+	var focused := get_viewport().gui_get_focus_owner() as ItemSlot
+	var focused_item := focused.item if is_instance_valid(focused) else ""
+	var focused_slot := focused.quick_index if is_instance_valid(focused) else -1
 	_clear(grid)
 	_clear(quickbar)
 	var names: Array = inventory.items.keys()
 	names.sort()
 	if not inventory.items.has(selected_item):
 		selected_item = str(names[0]) if not names.is_empty() else ""
-	var rows := maxi(MINIMUM_CELLS, ceili(float(names.size()) / GRID_COLUMNS) * GRID_COLUMNS)
-	for index in rows:
+	var count := ceili(float(maxi(MINIMUM_CELLS, names.size())) / grid_columns) * grid_columns
+	var next_focus: ItemSlot
+	for index in count:
 		var item := str(names[index]) if index < names.size() else ""
 		var cell := _slot(grid, item)
 		if not item.is_empty():
 			cell.pressed.connect(_select.bind(item))
+			if focused_slot < 0 and focused_item == item:
+				next_focus = cell
 	for index in Inventory.SLOT_COUNT:
 		var cell := _slot(quickbar, inventory.slots[index], index)
 		cell.pressed.connect(assign_slot.bind(index))
+		if focused_slot == index:
+			next_focus = cell
 	_select(selected_item)
+	if is_instance_valid(next_focus):
+		next_focus.grab_focus()
 	scroll.set_deferred("scroll_vertical", scroll_position)
 
 
@@ -170,7 +212,9 @@ func _select(item: String) -> void:
 	selected_item = item
 	selection.text = item if not item.is_empty() else "Backpack is empty"
 	if inventory.stolen.has(item):
-		selection.text += "  ·  %d KM resale" % inventory.resale_price(item)
+		var stolen_count: int = inventory.stolen[item]
+		var price := inventory.resale_price(item)
+		selection.text += "  ·  %d stolen × %d KM" % [stolen_count, price]
 	for cell: ItemSlot in grid.get_children():
 		cell.highlighted = not item.is_empty() and cell.item == item
 		cell.queue_redraw()
@@ -201,6 +245,9 @@ func _shop_row(index: int) -> void:
 	entry.add_child(button)
 	var price := Label.new()
 	price.text = "%d KM" % product[1]
+	price.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	price.custom_minimum_size.x = get_theme_default_font().get_string_size("0000 KM", HORIZONTAL_ALIGNMENT_LEFT, -1, get_theme_default_font_size()).x
+	price.add_theme_color_override("font_color", MenuArt.STAMP_INK)
 	entry.add_child(price)
 	if can_steal:
 		var steal := Button.new()
@@ -211,11 +258,21 @@ func _shop_row(index: int) -> void:
 
 
 func _section(title: String) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	add_child(row)
 	var label := Label.new()
-	label.text = title
+	label.text = title.to_upper()
 	label.add_theme_font_size_override("font_size", 12)
 	label.modulate = MenuArt.BRASS
-	add_child(label)
+	row.add_child(label)
+	var rule := ColorRect.new()
+	rule.color = Color(MenuArt.BRASS, .38)
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rule.custom_minimum_size.y = 1
+	rule.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rule.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(rule)
 
 
 func _clear(container: Container) -> void:

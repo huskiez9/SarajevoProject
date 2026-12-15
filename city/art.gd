@@ -184,6 +184,8 @@ static func _build_material(name: String) -> ShaderMaterial:
 		water.set_shader_parameter("water_tile", texture_file("water"))
 		if name == "BosnaWater":
 			water.set_shader_parameter("downstream", Vector2(0.12, -0.65))
+			water.set_shader_parameter("current_speed", .35)
+			water.set_shader_parameter("sediment", .62)
 			water.set_shader_parameter("river_tint", Color("#a3bba4"))
 		return water
 	var data: Array = TEXTURES.get(name, [])
@@ -292,7 +294,7 @@ static func _build_material(name: String) -> ShaderMaterial:
 			"terracotta": 2.2, "setts": 1.55, "asphalt": 1.45, "concrete": 2.1,
 			"copper": 1.9, "meadow": 1.15, "soil": 1.5, "brick": 2.0}[kind]
 		mat.set_shader_parameter("photo_scale", .74 if grain_only else scale)
-		mat.set_shader_parameter("photo_strength", .23 if grain_only else .66)
+		mat.set_shader_parameter("photo_strength", .38 if grain_only else .83)
 		break
 	if name == "CityHall":
 		mat.set_shader_parameter("hall_masonry", true)
