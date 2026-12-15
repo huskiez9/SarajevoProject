@@ -23,6 +23,7 @@ var houses: Node
 var deliveries: Node
 var expanded := false
 var map_scale := 1.0
+var scorebar_bottom := 0.0
 var redraw_wait := 0.0
 var map_display_font := MenuArt.display_font()
 
@@ -45,6 +46,16 @@ func set_expanded(value: bool) -> void:
 	_layout()
 
 
+func reserve_scorebar(bounds: Rect2) -> bool:
+	var left := get_viewport_rect().size.x - compact_size() - 26.0
+	var next_bottom := bounds.end.y + 8.0 if bounds.has_area() and bounds.end.x > left - 8.0 else 0.0
+	if is_equal_approx(next_bottom, scorebar_bottom):
+		return false
+	scorebar_bottom = next_bottom
+	_layout()
+	return true
+
+
 func compact_size() -> float:
 	var viewport_size := get_viewport_rect().size
 	return minf(BASE_SIZE * map_scale, minf(viewport_size.x * .44, viewport_size.y * .58))
@@ -57,8 +68,8 @@ func _layout() -> void:
 		set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 		offset_left = -compact_size() - 26.0
 		offset_right = -16.0
-		offset_top = 14.0
-		offset_bottom = compact_size() + 44.0
+		offset_top = maxf(14.0, scorebar_bottom)
+		offset_bottom = offset_top + compact_size() + 30.0
 	queue_redraw()
 
 
@@ -345,8 +356,8 @@ func _draw_legend(box: Rect2) -> void:
 	if atmosphere.is_night():
 		var market_x := _draw_legend_entry(box.end.x - 9, box.end.y + 16, "Black market", _draw_market_marker)
 		var home_x := _draw_legend_entry(market_x - 18, box.end.y + 16, "Lootable home", _draw_house_marker)
-		var score := "Tonight %d KM  ·  Last night %d KM" % [
-			houses.inventory.score_for_night(atmosphere.day_number), houses.inventory.target_for_night(atmosphere.day_number)]
+		var score := "Tonight %d KM  ·  Best %d KM" % [
+			houses.inventory.score_for_night(atmosphere.day_number), houses.inventory.best_night_score]
 		var score_width := FONT.get_string_size(score, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
 		var left := box.position.x + 153.0
 		var right := home_x - 13.0

@@ -23,7 +23,9 @@ var claimed: Dictionary[String, bool] = {}
 var stolen: Dictionary[String, int] = {}
 var scored_night := 0
 var night_score := 0
-var previous_night_score := 0
+var last_night_score := 0
+var best_night_score := 0
+var forfeited_night := 0
 var current_day := 1
 var vendor_stocks: Dictionary = {}
 var vendor_night := 0
@@ -83,8 +85,13 @@ func _apply_values(config: ConfigFile) -> void:
 	scored_night = maxi(0, int(config.get_value("inventory", "scored_night", legacy_night)))
 	var legacy_score := int(config.get_value("inventory", "night_sales", 0))
 	night_score = maxi(0, int(config.get_value("inventory", "night_score", legacy_score)))
-	previous_night_score = maxi(0, int(config.get_value("inventory", "previous_night_score", 0)))
 	current_day = maxi(1, int(config.get_value("inventory", "current_day", legacy_night + 1)))
+	var legacy_target := maxi(0, int(config.get_value("inventory", "previous_night_score", 0)))
+	last_night_score = maxi(0, int(config.get_value("inventory", "last_night_score",
+		night_score if scored_night == current_day - 1 else legacy_target)))
+	var legacy_best := maxi(legacy_target, night_score if scored_night < current_day else 0)
+	best_night_score = maxi(last_night_score, int(config.get_value("inventory", "best_night_score", legacy_best)))
+	forfeited_night = maxi(0, int(config.get_value("inventory", "forfeited_night", 0)))
 	var saved_upgrades: Variant = config.get_value("inventory", "upgrades", {})
 	if saved_upgrades is Dictionary:
 		for id: String in MarketUpgrades.OFFERS:
@@ -128,15 +135,13 @@ func buy(item: String, price: int) -> Purchase:
 	return Purchase.BOUGHT
 
 
-func begin_detention() -> bool:
-	if detained:
-		return true
-	var config := _inventory_config(cash, items, slots, claimed)
-	config.set_value("inventory", "detained", true)
-	if not _write_config(config, working_path):
-		return false
+func begin_detention(night := 0) -> bool:
+	if night > 0:
+		forfeited_night = night
+		if scored_night == night:
+			night_score = 0
 	detained = true
-	return true
+	return _save(cash, items, slots, claimed)
 
 
 func confiscate_cash() -> bool:
@@ -204,18 +209,16 @@ func collect(id: String, item: String, night: int) -> bool:
 	next_stolen[item] = next_stolen.get(item, 0) + 1
 	var config := _inventory_config(cash, next_items, slots, next_claims)
 	config.set_value("inventory", "stolen", next_stolen)
-	var score := score_for_night(night) + resale_price(item)
-	var target := target_for_night(night)
-	if night > 0:
+	var counts_for_record := night > 0 and night != forfeited_night
+	var score := score_for_night(night) + sell_price(item)
+	if counts_for_record:
 		config.set_value("inventory", "scored_night", night)
 		config.set_value("inventory", "night_score", score)
-		config.set_value("inventory", "previous_night_score", target)
 	if not _write_config(config, working_path):
 		return false
-	if night > 0:
+	if counts_for_record:
 		scored_night = night
 		night_score = score
-		previous_night_score = target
 	stolen = next_stolen
 	items = next_items
 	claimed = next_claims
@@ -238,16 +241,19 @@ func stolen_value() -> int:
 
 
 func score_for_night(night: int) -> int:
-	return night_score if scored_night == night else 0
-
-
-func target_for_night(night: int) -> int:
-	if scored_night == night:
-		return previous_night_score
-	return score_for_night(night - 1)
+	return night_score if scored_night == night and forfeited_night != night else 0
 
 
 func advance_day(day: int) -> void:
+	if day > current_day:
+		if current_day != forfeited_night:
+			var completed_score := score_for_night(current_day)
+			best_night_score = maxi(best_night_score, completed_score)
+			last_night_score = completed_score if day == current_day + 1 else 0
+		else:
+			last_night_score = 0
+		scored_night = 0
+		night_score = 0
 	current_day = day
 	_save(cash, items, slots, claimed)
 
@@ -366,6 +372,17 @@ func add_save(world: Dictionary) -> bool:
 
 
 func restore_save(config: ConfigFile) -> bool:
+	var saved_day := int(config.get_value("world", "day", config.get_value("inventory", "current_day", 1)))
+	var record := int(config.get_value("inventory", "best_night_score", 0))
+	var saved_score_night := int(config.get_value("inventory", "scored_night", 0))
+	if not config.has_section_key("inventory", "best_night_score"):
+		record = int(config.get_value("inventory", "previous_night_score", 0))
+		if saved_score_night < saved_day:
+			record = maxi(record, int(config.get_value("inventory", "night_score", 0)))
+	config.set_value("inventory", "best_night_score", maxi(best_night_score, record))
+	if forfeited_night > 0 and saved_day == forfeited_night:
+		config.set_value("inventory", "forfeited_night", forfeited_night)
+		config.set_value("inventory", "night_score", 0)
 	if not _write_config(config, working_path):
 		return false
 	_apply_values(config)
@@ -390,7 +407,9 @@ func _inventory_config(balance: int, contents: Dictionary, assigned: PackedStrin
 	config.set_value("inventory", "stolen", stolen)
 	config.set_value("inventory", "scored_night", scored_night)
 	config.set_value("inventory", "night_score", night_score)
-	config.set_value("inventory", "previous_night_score", previous_night_score)
+	config.set_value("inventory", "last_night_score", last_night_score)
+	config.set_value("inventory", "best_night_score", best_night_score)
+	config.set_value("inventory", "forfeited_night", forfeited_night)
 	config.set_value("inventory", "current_day", current_day)
 	return config
 

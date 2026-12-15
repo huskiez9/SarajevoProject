@@ -67,6 +67,7 @@ var atmosphere: Atmosphere
 var street_lighting: StreetLighting
 var market: Market
 var context: ContextHud
+var minimap: Minimap
 var deliveries: DayDeliveries
 var gear: Gear
 var houses: NightHouses
@@ -218,7 +219,7 @@ func _add_hud() -> void:
 		dusk_bell.play()
 		context.show_notice("Nightfall · Markets open · Rooftop caches available", 6.0))
 	atmosphere.fog_arrived.connect(func() -> void: context.show_notice("Mist rolling in · M  Find your scouting target", 6.0))
-	var minimap := Minimap.new()
+	minimap = Minimap.new()
 	minimap.name = "Minimap"
 	minimap.player = player
 	minimap.houses = houses
@@ -332,6 +333,16 @@ func _process(delta: float) -> void:
 		phase_end = Atmosphere.NIGHT_START
 	var progress := houses.lock_progress if houses.enabled and not houses.transitioning and not houses.caught else 0.0
 	context.set_phase(phase, maxi(0, ceili(phase_end - atmosphere.elapsed)), progress)
+	var night_fade := 0.0
+	if atmosphere.is_night() and houses.enabled and not houses.caught:
+		var until_dawn := Atmosphere.CYCLE_LENGTH - atmosphere.elapsed
+		night_fade = minf(smoothstep(0.0, 5.0, atmosphere.elapsed - Atmosphere.NIGHT_START),
+			smoothstep(0.0, 7.0, until_dawn))
+	var inventory := houses.inventory
+	context.set_night_score(inventory.score_for_night(atmosphere.day_number),
+		inventory.last_night_score, inventory.best_night_score, night_fade)
+	if minimap.reserve_scorebar(context.scorebar_bounds()):
+		context.set_minimap_bounds(minimap.get_global_rect())
 	context.set_action(activity)
 	var exposure := -1
 	if street_lighting.tracks_player_exposure() and not houses.transitioning and not houses.caught:

@@ -22,7 +22,7 @@ const FARE := 5
 const FIELD_GUIDE := [
 	["DAYLIGHT", "Press Y at a courier board. Keep making deliveries to earn a route bonus. At a tram stop, T opens Line 3 tickets for 5 KM. F boards a stopped tram and Space gets you off."],
 	["MIST", "Open the map with M and find the numbered heist pin. At its entrance, press B to scout it. That lock opens 30% faster tonight. You can still finish a delivery already in hand."],
-	["NIGHT", "Equip your lockpick and hold E at the entrance. C toggles sneak, G throws a pebble, and R cuts a nearby street lamp when you have no rope out. Watch the guards’ beams and the alert meter. The red market pin leads to a fence. Drag items across the counter and confirm Buy or Sell."],
+	["NIGHT", "Equip your lockpick and hold E at the entrance. C toggles sneak, G throws a pebble, and R cuts a nearby street lamp when you have no rope out. Watch the guards’ beams and the alert meter. Tonight’s haul only counts toward your record if you make it to dawn. The red market pin leads to a fence. Drag items across the counter and confirm Buy or Sell."],
 	["MOVEMENT & TOOLS", "WASD moves, Shift runs, and Space jumps or swims. Press I for your backpack. Assign tools to 1–3 and click to use them. Hold R to reel toward an attached hook. Hold Space to climb if the hook is directly overhead."],
 ]
 
@@ -213,7 +213,7 @@ func _caught(location: String) -> void:
 	if screen in [Screen.CAUGHT, Screen.CUSTODY]:
 		return
 	captured_at = location
-	inventory.begin_detention()
+	inventory.begin_detention(atmosphere.day_number if atmosphere.is_night() else 0)
 	_show_screen(Screen.CAUGHT)
 	_wipe_to(_start_custody, false)
 

@@ -18,6 +18,11 @@ var suspicion := 0.0
 var phase := ""
 var phase_seconds := -1
 var lock_progress := 0.0
+var night_haul := 0
+var last_haul := 0
+var best_haul := 0
+var score_opacity := 0.0
+var score_font := MenuArt.display_font()
 
 
 func _ready() -> void:
@@ -29,6 +34,34 @@ func _process(delta: float) -> void:
 	if notice_time > 0.0:
 		notice_time = maxf(notice_time - delta, 0.0)
 		queue_redraw()
+
+
+func set_night_score(haul: int, previous: int, record: int, opacity: float) -> void:
+	if haul != night_haul or previous != last_haul or record != best_haul or not is_equal_approx(opacity, score_opacity):
+		night_haul = haul
+		last_haul = previous
+		best_haul = record
+		score_opacity = opacity
+		queue_redraw()
+
+
+func scorebar_bounds() -> Rect2:
+	if preview or score_opacity <= 0.0:
+		return Rect2()
+	var scale_factor := _score_scale()
+	var width := minf(418.0 * scale_factor, maxf(1.0, size.x - 28.0))
+	# Keep the clock clear of the centered plate in narrow windows.
+	var y := 14.0 if (size.x - width) * .5 >= 160.0 * hud_scale else 20.0 + 23.0 * hud_scale
+	return Rect2(Vector2(roundf((size.x - width) * .5), roundf(y)), Vector2(width, roundf(65.0 * scale_factor)))
+
+
+func set_minimap_bounds(bounds: Rect2) -> void:
+	minimap_bounds = bounds
+	queue_redraw()
+
+
+func _score_scale() -> float:
+	return clampf(hud_scale, .8, 1.3)
 
 
 func set_phase(label: String, seconds: int, picking: float) -> void:
@@ -88,6 +121,8 @@ func _draw() -> void:
 		return
 	if phase_seconds >= 0:
 		_draw_phase()
+	if score_opacity > 0.0:
+		_draw_night_score()
 	if exposure >= 0 or suspicion > 0.0:
 		_draw_stealth_status()
 	if aiming:
@@ -100,6 +135,51 @@ func _draw() -> void:
 	if notice_time > 0.0 and not notice.is_empty():
 		var notice_bottom := 116.0 if action.is_empty() else 150.0
 		_draw_chip(notice, notice_bottom, minf(notice_time * 2.0, 1.0), false)
+
+
+func _draw_night_score() -> void:
+	var panel := scorebar_bounds()
+	var factor := _score_scale()
+	var opacity := score_opacity
+	draw_texture_rect(MenuArt.STEEL, panel, false, Color(.92, .84, .78, opacity * .84))
+	draw_rect(panel, Color(MenuArt.BRASS, opacity * .62), false)
+	var margin := 12.0 * factor
+	var left := panel.position.x + margin
+	var right := panel.end.x - margin
+	var baseline := panel.position.y + 20.0 * factor
+	var captions := ["TONIGHT  %d KM" % night_haul, "BEST  %d KM" % best_haul]
+	var points := roundi(13.0 * factor)
+	var combined := score_font.get_string_size(captions[0], HORIZONTAL_ALIGNMENT_LEFT, -1, points).x \
+		+ score_font.get_string_size(captions[1], HORIZONTAL_ALIGNMENT_LEFT, -1, points).x
+	points = maxi(8, floori(float(points) * minf(1.0, (right - left - 8.0) / maxf(1.0, combined))))
+	var best_width := score_font.get_string_size(captions[1], HORIZONTAL_ALIGNMENT_LEFT, -1, points).x
+	draw_string(score_font, Vector2(left, baseline), captions[0], HORIZONTAL_ALIGNMENT_LEFT, -1, points,
+		Color(MenuArt.STAMP_INK, opacity))
+	draw_string(score_font, Vector2(right - best_width, baseline), captions[1], HORIZONTAL_ALIGNMENT_LEFT, -1, points,
+		Color(MenuArt.ICE_BLUE, opacity))
+	var meter := Rect2(Vector2(left, panel.position.y + 28.0 * factor),
+		Vector2(maxf(1.0, right - left), roundf(10.0 * factor)))
+	draw_rect(meter, Color(MenuArt.INK, opacity * .93))
+	draw_rect(meter, Color(MenuArt.BRASS, opacity * .56), false)
+	var target := last_haul if last_haul > 0 else best_haul
+	var improving := best_haul > 0 and night_haul > best_haul
+	var fill := meter.grow(-2.0)
+	fill.size.x = floorf(fill.size.x * clampf(float(night_haul) / maxf(1.0, target), 0.0, 1.0)) if target > 0 else 0.0
+	if fill.size.x > 0.0:
+		var accent := MenuArt.STAMP_INK if improving else MenuArt.BRASS
+		draw_rect(fill, Color(accent.darkened(.25), opacity * .77))
+		draw_texture_rect(MenuArt.STEEL_FRAME, fill, false, Color(accent, opacity * .43))
+		draw_rect(Rect2(fill.position, Vector2(fill.size.x, 1.0)), Color(accent, opacity))
+	var footer := "LAST NIGHT  %d KM" % last_haul
+	if target == 0:
+		footer = "MAKE IT TO DAWN TO SET A RECORD"
+	elif improving:
+		footer = "NEW BEST IF YOU MAKE IT TO DAWN"
+	elif last_haul == 0:
+		footer = "CHASING YOUR BEST NIGHT"
+	var footer_size := maxi(9, roundi(10.0 * factor))
+	draw_string(score_font, Vector2(left, panel.end.y - 10.0 * factor), footer,
+		HORIZONTAL_ALIGNMENT_CENTER, maxf(1.0, right - left), footer_size, Color(MenuArt.PAPER, opacity * .9))
 
 
 func _draw_phase() -> void:
