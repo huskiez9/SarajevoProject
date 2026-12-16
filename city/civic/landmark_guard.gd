@@ -45,6 +45,8 @@ var beam_idle := 0.0
 
 
 func _ready() -> void:
+	add_to_group("combat_actor")
+	set_meta("combat_health", 2)
 	contact_box.size = CONTACT_SIZE
 	sprite.texture = ART
 	sprite.hframes = 4

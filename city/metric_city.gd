@@ -24,6 +24,7 @@ const Minimap := preload("res://city/civic/minimap.gd")
 const GameMenu := preload("res://city/ui/game_menu.gd")
 const Hotbar := preload("res://city/civic/hotbar.gd")
 const HudSettings := preload("res://city/ui/hud_settings.gd")
+const Gunplay := preload("res://city/civic/gunplay.gd")
 const Gear := preload("res://city/player_gear.gd")
 const Stock := preload("res://city/civic/black_market_stock.gd")
 const NightHouses := preload("res://city/civic/night_houses.gd")
@@ -70,6 +71,7 @@ var context: ContextHud
 var minimap: Minimap
 var deliveries: DayDeliveries
 var gear: Gear
+var gunplay: Gunplay
 var houses: NightHouses
 var custody_room: Node3D
 var custody_environment: Environment
@@ -228,10 +230,16 @@ func _add_hud() -> void:
 	var hotbar := Hotbar.new()
 	hotbar.name = "Hotbar"
 	hotbar.inventory = inventory
+	gunplay = Gunplay.new()
+	gunplay.name = "Gunplay"
+	gunplay.player = player
+	gunplay.houses = houses
+	add_child(gunplay)
 	hotbar.gear = gear
 	gear.appearance_changed.connect(hotbar.queue_redraw)
 	inventory.changed.connect(hotbar.sync_equipment)
 	hotbar.slot_changed.connect(gear.equip)
+	hotbar.slot_changed.connect(gunplay.equip)
 	$Controls.add_child(hotbar)
 	hotbar.sync_equipment()
 	var layer := CanvasLayer.new()
@@ -262,6 +270,8 @@ func _add_hud() -> void:
 	menu.graphics_changed.connect(_apply_graphics)
 	menu.render_distance_changed.connect(_apply_render_distance)
 	layer.add_child(menu)
+	gunplay.arrested.connect(menu._caught.bind("Milicija"), CONNECT_DEFERRED)
+	gunplay.killed.connect(menu._shot_down, CONNECT_DEFERRED)
 
 func _apply_graphics(level: int) -> void:
 	var preset: Dictionary = HudSettings.GRAPHICS[level]
@@ -302,6 +312,8 @@ func _apply_render_distance(meters: int) -> void:
 func _process(delta: float) -> void:
 	if is_instance_valid(custody_room):
 		return
+	gunplay.set_active(houses.enabled and not houses.transitioning and not houses.caught)
+	context.set_wanted(gunplay.wanted, gunplay.hits, gunplay.blood, gunplay.prompt())
 	var current := _tile_at(player.position)
 	var activity: String = player.tram_prompt
 	if not player.ground_available:
@@ -341,7 +353,7 @@ func _process(delta: float) -> void:
 	var inventory := houses.inventory
 	context.set_night_score(inventory.score_for_night(atmosphere.day_number),
 		inventory.last_night_score, inventory.best_night_score, night_fade)
-	if minimap.reserve_scorebar(context.scorebar_bounds()):
+	if minimap.reserve_scorebar(context.pursuit_bounds()):
 		context.set_minimap_bounds(minimap.get_global_rect())
 	context.set_action(activity)
 	var exposure := -1
@@ -350,7 +362,8 @@ func _process(delta: float) -> void:
 	var mist_cover := exposure >= 0 and atmosphere.fog_amount >= .25
 	var suspicion := houses.player_suspicion if houses.enabled and not houses.transitioning and not houses.caught else 0.0
 	context.set_stealth_status(exposure, mist_cover, suspicion)
-	context.set_aiming(Stock.is_hook(gear.item) and not gear.indoor and not player.flying and player.tram_car < 0)
+	context.set_aiming((Stock.is_hook(gear.item) and not gear.indoor or not gunplay.kind.is_empty())
+		and not player.flying and player.tram_car < 0)
 	if not gear.message.is_empty():
 		context.show_notice(gear.message, 3.6)
 		gear.message = ""
@@ -686,6 +699,8 @@ func _enter_custody() -> void:
 	houses.play_jail_latch()
 	_land_player(custody_room.position + Vector3(.38, .12, 1.72))
 	houses.reset_street_state()
+	gunplay.set_active(false)
+	gunplay.reset()
 	gear.set_indoor(true)
 	gear.set_process_unhandled_input(false)
 	var eyes := $Player/Eyes as Camera3D
@@ -777,6 +792,7 @@ func _restore_checkpoint(config: ConfigFile, apply_inventory: Callable) -> bool:
 		atmosphere.elapsed = fposmod(clock, atmosphere.CYCLE_LENGTH)
 		atmosphere._apply()
 		houses.reset_street_state()
+		gunplay.reset()
 		deliveries.restore_assignment(config.get_value("world", "courier_route", -1),
 			config.get_value("world", "courier_day", 0))
 		player.reset_physics_interpolation()

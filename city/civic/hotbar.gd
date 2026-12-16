@@ -89,7 +89,7 @@ func _draw() -> void:
 		var item := inventory.slots[selected]
 		if Stock.is_hook(item) and gear.is_deployed():
 			return
-		var held := ItemSprites.texture_for(item)
+		var held := ItemSprites.texture_for(item) if Stock.weapon_kind(item).is_empty() else null
 		if held != null:
 			var x := minf(205.0, get_viewport_rect().size.x * .21)
 			if Stock.is_lamp(item):

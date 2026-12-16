@@ -22,8 +22,8 @@ const FARE := 5
 const FIELD_GUIDE := [
 	["DAYLIGHT", "Press Y at a courier board. Keep making deliveries to earn a route bonus. At a tram stop, T opens Line 3 tickets for 5 KM. F boards a stopped tram and Space gets you off."],
 	["MIST", "Open the map with M and find the numbered heist pin. At its entrance, press B to scout it. That lock opens 30% faster tonight. You can still finish a delivery already in hand."],
-	["NIGHT", "Equip your lockpick and hold E at the entrance. C toggles sneak, G throws a pebble, and R cuts a nearby street lamp when you have no rope out. Watch the guards’ beams and the alert meter. Tonight’s haul only counts toward your record if you make it to dawn. The red market pin leads to a fence. Drag items across the counter and confirm Buy or Sell."],
-	["MOVEMENT & TOOLS", "WASD moves, Shift runs, and Space jumps or swims. Press I for your backpack. Assign tools to 1–3 and click to use them. Hold R to reel toward an attached hook. Hold Space to climb if the hook is directly overhead."],
+	["NIGHT", "Equip your lockpick and hold E at the entrance. C toggles sneak, G throws a pebble, and R cuts a nearby street lamp when you have no rope out. Watch the guards’ beams and the alert meter. Tonight’s haul only counts toward your record if you make it to dawn. The red market pin leads to a fence. Drag items across the counter and confirm Buy or Sell. Killing NPCs brings armed police. Surrender by letting an officer reach you."],
+	["MOVEMENT & TOOLS", "WASD moves, Shift runs, and Space jumps or swims. Press I for your backpack. Assign tools to 1–3 and click to use them. Hold R to reel toward an attached hook. Hold Space to climb if the hook is directly overhead. Weapons use Click to fire and R to reload."],
 ]
 
 enum Screen { PLAY, TITLE, PAUSE, SETTINGS, MAP, INVENTORY, SHOP, TICKETS, SAVES, CAUGHT, CUSTODY, GUIDE, BLACK_MARKET }
@@ -59,6 +59,7 @@ var content: VBoxContainer
 var enter_custody: Callable
 var release_custody: Callable
 var custody_remaining := 0.0
+var fatal_release_pending := false
 var custody_clock: Label
 var custody_status: Label
 var captured_at := ""
@@ -118,6 +119,10 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	if screen == Screen.CUSTODY and fatal_release_pending and not wipe.visible and not traveling:
+		fatal_release_pending = false
+		_request_custody_release()
+		return
 	if screen == Screen.CUSTODY and not traveling and not wipe.visible and custody_remaining > 0.0:
 		custody_remaining = maxf(0.0, custody_remaining - delta)
 		_update_custody_clock()
@@ -209,18 +214,23 @@ func _draw_menu_wipe() -> void:
 	wipe.draw_texture_rect(MenuArt.STEEL, Rect2(Vector2.ZERO, wipe.size), false)
 
 
-func _caught(location: String) -> void:
+func _shot_down() -> void:
+	_caught("Milicija", true)
+
+
+func _caught(location: String, fatal := false) -> void:
 	if screen in [Screen.CAUGHT, Screen.CUSTODY]:
 		return
 	captured_at = location
-	inventory.begin_detention(atmosphere.day_number if atmosphere.is_night() else 0)
+	inventory.begin_detention(atmosphere.day_number if atmosphere.is_night() else 0, fatal)
 	_show_screen(Screen.CAUGHT)
 	_wipe_to(_start_custody, false)
 
 
 func _start_custody() -> void:
 	enter_custody.call()
-	custody_remaining = atmosphere.CYCLE_LENGTH
+	custody_remaining = 0.0 if inventory.fatal_detention else atmosphere.CYCLE_LENGTH
+	fatal_release_pending = inventory.fatal_detention
 	_show_screen(Screen.CUSTODY)
 
 
@@ -232,11 +242,14 @@ func _request_custody_release() -> void:
 
 
 func _finish_custody() -> void:
+	var lost_gear := inventory.fatal_detention
 	var released: bool = await release_custody.call()
 	traveling = false
 	if released:
 		_show_screen(Screen.PLAY)
-		context.show_notice("Released at Policijska stanica Centar · Cash confiscated", 6.0)
+		var message := "Recovered at Policijska stanica Centar · Cash and loot lost" if lost_gear \
+			else "Released at Policijska stanica Centar · Cash confiscated"
+		context.show_notice(message, 6.0)
 	else:
 		custody_status.text = "Release could not be saved. Press Space to retry."
 
@@ -550,7 +563,7 @@ func _build_screen() -> void:
 		_button("Settings", func() -> void: _open_settings(Screen.TITLE))
 		_button("Quit game", func() -> void: get_tree().quit())
 	elif screen == Screen.CAUGHT:
-		_heading("Detained", 52)
+		_heading("Shot down" if inventory.fatal_detention else "Detained", 52)
 		if not captured_at.is_empty():
 			var caught_label := Label.new()
 			caught_label.text = "Caught near " + captured_at

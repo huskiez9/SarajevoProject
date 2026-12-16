@@ -3,6 +3,7 @@ extends Control
 const FONT := preload("res://city/civic/street_font.tres")
 const MenuArt := preload("res://city/ui/menu_art.gd")
 const PAPER := MenuArt.PAPER
+const BLOOD_EDGE := preload("res://city/ui/blood_edge.png")
 
 var hud_scale := 1.0
 var preview := false
@@ -23,9 +24,14 @@ var last_haul := 0
 var best_haul := 0
 var score_opacity := 0.0
 var score_font := MenuArt.display_font()
+var wanted := 0
+var officer_hits := 0
+var blood := 0.0
+var gun_status := ""
 
 
 func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -34,6 +40,16 @@ func _process(delta: float) -> void:
 	if notice_time > 0.0:
 		notice_time = maxf(notice_time - delta, 0.0)
 		queue_redraw()
+
+
+func set_wanted(level: int, hits: int, damage: float, weapon_status: String) -> void:
+	if wanted == level and officer_hits == hits and is_equal_approx(blood, damage) and gun_status == weapon_status:
+		return
+	wanted = level
+	officer_hits = hits
+	blood = damage
+	gun_status = weapon_status
+	queue_redraw()
 
 
 func set_night_score(haul: int, previous: int, record: int, opacity: float) -> void:
@@ -119,10 +135,16 @@ func _draw() -> void:
 	if preview:
 		_draw_chip("E  Browse market stall", 116.0, 1.0, true)
 		return
+	if blood > 0.0:
+		draw_texture_rect(BLOOD_EDGE, Rect2(Vector2.ZERO, size), false, Color(1.0, .90, .85, blood * .80))
 	if phase_seconds >= 0:
 		_draw_phase()
 	if score_opacity > 0.0:
 		_draw_night_score()
+	if wanted > 0:
+		_draw_wanted()
+	if not gun_status.is_empty():
+		_draw_ammo()
 	if exposure >= 0 or suspicion > 0.0:
 		_draw_stealth_status()
 	if aiming:
@@ -135,6 +157,47 @@ func _draw() -> void:
 	if notice_time > 0.0 and not notice.is_empty():
 		var notice_bottom := 116.0 if action.is_empty() else 150.0
 		_draw_chip(notice, notice_bottom, minf(notice_time * 2.0, 1.0), false)
+
+
+func pursuit_bounds() -> Rect2:
+	var score := scorebar_bounds()
+	if wanted <= 0:
+		return score
+	var pursuit := _wanted_bounds(score)
+	return score.merge(pursuit) if score.has_area() else pursuit
+
+
+func _wanted_bounds(score: Rect2) -> Rect2:
+	var factor := _score_scale()
+	var width := maxf(1.0, minf(size.x - 32.0, 220.0 * factor))
+	var phase_width := 165.0 * hud_scale
+	var y := score.end.y + 6.0 if score.has_area() else (42.0 if (size.x - width) * .5 < phase_width else 14.0)
+	return Rect2(Vector2(roundf((size.x - width) * .5), y), Vector2(width, 44.0 * factor))
+
+
+func _draw_wanted() -> void:
+	var factor := _score_scale()
+	var panel := _wanted_bounds(scorebar_bounds())
+	MenuArt.draw_plate(self, panel, .88)
+	var label := "WANTED  %d/5  ·  HEALTH  %d/5" % [wanted, maxi(0, 5 - officer_hits)]
+	draw_string(score_font, panel.position + Vector2(8, 17) * factor, label,
+		HORIZONTAL_ALIGNMENT_CENTER, panel.size.x - 16.0 * factor, maxi(9, roundi(11.0 * factor)),
+		MenuArt.STAMP_INK)
+	var segment := (panel.size.x - 24.0 * factor) / 5.0
+	for index in 5:
+		var cell := Rect2(panel.position + Vector2(12.0 * factor + segment * index, 26.0 * factor),
+			Vector2(maxf(1.0, segment - 4.0 * factor), 7.0 * factor))
+		draw_rect(cell, MenuArt.WARNING if index < wanted else MenuArt.INK)
+
+
+func _draw_ammo() -> void:
+	var points := clampi(roundi(13.0 * hud_scale), 10, 20)
+	var width := FONT.get_string_size(gun_status, HORIZONTAL_ALIGNMENT_LEFT, -1, points).x
+	var panel := Rect2(Vector2(size.x - width - 42.0, size.y - 62.0 * hud_scale),
+		Vector2(width + 24.0, 27.0 * hud_scale))
+	MenuArt.draw_plate(self, panel)
+	draw_string(FONT, panel.position + Vector2(12, 18.0 * hud_scale), gun_status,
+		HORIZONTAL_ALIGNMENT_LEFT, -1.0, points, PAPER)
 
 
 func _draw_night_score() -> void:

@@ -1,5 +1,7 @@
 extends Node3D
 
+const Stock := preload("res://city/civic/black_market_stock.gd")
+
 const Art := preload("res://city/art.gd")
 const DATA := preload("res://city/civic/street_lamps.json")
 const GLASS_SHADER := preload("res://city/civic/lamp_glass.gdshader")
@@ -139,7 +141,7 @@ func _process(delta: float) -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.physical_keycode == KEY_R and event.pressed and not event.echo \
-			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not player.gear.is_deployed():
+			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not player.gear.is_deployed() and Stock.weapon_kind(player.gear.item).is_empty():
 		cut_requested = true
 		get_viewport().set_input_as_handled()
 
@@ -192,7 +194,7 @@ func tracks_player_exposure() -> bool:
 
 
 func switch_prompt() -> String:
-	if player.gear.is_deployed() or active_switch == null:
+	if player.gear.is_deployed() or not Stock.weapon_kind(player.gear.item).is_empty() or active_switch == null:
 		return ""
 	if active_switch.remaining > 0.0:
 		return "Lamp dark · %ds" % ceili(active_switch.remaining)

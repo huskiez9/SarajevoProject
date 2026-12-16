@@ -490,12 +490,14 @@ func _update_indoor_patrols(delta: float) -> void:
 	player_suspicion = 0.0
 	var night: bool = atmosphere.is_night()
 	for guard in indoor_guards:
-		guard.visible = night
+		guard.visible = night and not guard.get_meta("combat_down", false)
 		if night and _check_guard(guard, delta):
 			return
 
 
 func _check_guard(guard: LandmarkGuard, delta: float) -> bool:
+	if guard.get_meta("combat_down", false):
+		return false
 	var can_catch: bool = player.ground_available and not player.flying and player.tram_car < 0
 	guard.mist_cover = roundf(float(atmosphere.fog_amount) * 8.0) / 8.0 if entered < 0 else 0.0
 	var sees := can_catch and guard.sees_player()

@@ -17,6 +17,7 @@ var saves_directory := "user://saves"
 var working_path := SAVE_PATH
 var cash := STARTING_CASH
 var detained := false
+var fatal_detention := false
 var items: Dictionary[String, int] = {}
 var slots := PackedStringArray(Sprites.START_TOOLS)
 var claimed: Dictionary[String, bool] = {}
@@ -41,6 +42,7 @@ func _apply_values(config: ConfigFile) -> void:
 	items.clear()
 	claimed.clear()
 	detained = config.get_value("inventory", "detained", false) == true
+	fatal_detention = detained and config.get_value("inventory", "fatal_detention", false) == true
 	slots = PackedStringArray(Sprites.START_TOOLS)
 	if not config.get_value("inventory", "starter_tools_initialized", false):
 		for tool: String in Sprites.START_TOOLS:
@@ -101,6 +103,11 @@ func _apply_values(config: ConfigFile) -> void:
 	vendor_night = int(config.get_value("inventory", "vendor_night", 0))
 	var saved_stock: Variant = config.get_value("inventory", "vendor_stocks", {})
 	vendor_stocks = saved_stock if saved_stock is Dictionary else {}
+	if not config.get_value("inventory", "weapon_stock_added", false):
+		for stock: Variant in vendor_stocks.values():
+			if stock is Dictionary:
+				for item: String in Stock.WEAPONS:
+					stock[item] = int(Stock.GOODS[item][1])
 	changed.emit()
 
 
@@ -135,22 +142,38 @@ func buy(item: String, price: int) -> Purchase:
 	return Purchase.BOUGHT
 
 
-func begin_detention(night := 0) -> bool:
+func begin_detention(night := 0, fatal := false) -> bool:
 	if night > 0:
 		forfeited_night = night
 		if scored_night == night:
 			night_score = 0
+	fatal_detention = fatal_detention or fatal
 	detained = true
 	return _save(cash, items, slots, claimed)
 
 
 func confiscate_cash() -> bool:
-	var config := _inventory_config(0, items, slots, claimed)
+	var remaining := items
+	var assigned := slots
+	if fatal_detention:
+		remaining = {}
+		for tool: String in Sprites.START_TOOLS:
+			remaining[tool] = 1
+		assigned = PackedStringArray(Sprites.START_TOOLS)
+	var config := _inventory_config(0, remaining, assigned, claimed)
 	config.set_value("inventory", "detained", false)
+	config.set_value("inventory", "fatal_detention", false)
+	if fatal_detention:
+		config.set_value("inventory", "stolen", {})
 	if not _write_config(config, working_path):
 		return false
 	cash = 0
 	detained = false
+	if fatal_detention:
+		items = remaining
+		slots = assigned
+		stolen.clear()
+	fatal_detention = false
 	changed.emit()
 	return true
 
@@ -398,12 +421,14 @@ func _inventory_config(balance: int, contents: Dictionary, assigned: PackedStrin
 	var config := ConfigFile.new()
 	config.set_value("inventory", "cash", balance)
 	config.set_value("inventory", "detained", detained)
+	config.set_value("inventory", "fatal_detention", fatal_detention)
 	config.set_value("inventory", "items", contents)
 	config.set_value("inventory", "slots", assigned)
 	config.set_value("inventory", "starter_tools_initialized", true)
 	config.set_value("inventory", "claimed", collected)
 	config.set_value("inventory", "vendor_night", vendor_night)
 	config.set_value("inventory", "vendor_stocks", vendor_stocks)
+	config.set_value("inventory", "weapon_stock_added", true)
 	config.set_value("inventory", "stolen", stolen)
 	config.set_value("inventory", "scored_night", scored_night)
 	config.set_value("inventory", "night_score", night_score)

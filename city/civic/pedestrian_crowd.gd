@@ -290,10 +290,14 @@ func _spawn(point: Vector3, style: int) -> Pedestrian:
 	sprite.frame_coords = Vector2i(1, pedestrian.atlas_row + 2)
 	pedestrian.add_child(sprite)
 	add_child(pedestrian)
+	pedestrian.add_to_group("combat_actor")
+	pedestrian.set_meta("combat_height", HEIGHTS[style] * .55)
 	return pedestrian
 
 
 func _walk(pedestrian: Pedestrian, camera: Vector3, delta: float) -> void:
+	if pedestrian.get_meta("combat_down", false):
+		return
 	var walking := false
 	if pedestrian.rest > 0.0:
 		pedestrian.rest -= delta

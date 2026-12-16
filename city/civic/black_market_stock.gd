@@ -8,8 +8,15 @@ const SOFT_POUCH := "Padded hook pouch"
 const SLING := "Pebble sling"
 const FELT := "Felt soles"
 const PICKS := "Tuned picks"
+const PISTOL := "Pistol"
+const SHOTGUN := "Shotgun"
+const RIFLE := "Rifle"
+const WEAPONS := {PISTOL: "pistol", SHOTGUN: "shotgun", RIFLE: "rifle"}
 
 const GOODS := {
+	PISTOL: [38, 1, "Compact sidearm. Quick reload. Equip in a quick slot."],
+	SHOTGUN: [62, 1, "Short-range spread and heavy recoil. Equip in a quick slot."],
+	RIFLE: [82, 1, "Longer reach and continuous fire. Equip in a quick slot."],
 	"Grappling hook": [26, 2, "Standard hook and rope."],
 	"Flashlight": [12, 2, "Wide handheld beam."],
 	"Lockpick": [12, 2, "Required for locked entrances."],
@@ -41,3 +48,8 @@ static func restock() -> Dictionary:
 	for item: String in GOODS:
 		stock[item] = GOODS[item][1]
 	return stock
+
+
+
+static func weapon_kind(item: String) -> String:
+	return WEAPONS.get(item, "")
