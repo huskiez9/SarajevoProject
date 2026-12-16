@@ -31,7 +31,8 @@ var map_display_font := MenuArt.display_font()
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 
@@ -145,7 +146,11 @@ func _draw_landscape(box: Rect2, world_position: Vector2) -> void:
 			for point: Vector2 in area:
 				polygon.append(_map_point(point, source, box))
 			for cropped: PackedVector2Array in Geometry2D.intersect_polygons(polygon, clip):
-				draw_colored_polygon(cropped, Color(tint, .40))
+				var uv := PackedVector2Array()
+				for pixel: Vector2 in cropped:
+					uv.append(pixel / 88.0)
+				draw_colored_polygon(cropped, Color(tint, .22))
+				draw_polygon(cropped, PackedColorArray([Color(tint.lightened(.45), .61)]), uv, MenuArt.STEEL)
 				cropped.append(cropped[0])
 				draw_polyline(cropped, tint, 1.15)
 	_draw_loot_overlay(box, source, world_position, clip)
@@ -307,7 +312,7 @@ func _draw_market_overlay(box: Rect2, source: Rect2, here: Vector2) -> void:
 
 
 func _draw_market_marker(at: Vector2) -> void:
-	draw_circle(at, 6.5, FRAME, true, -1.0, true)
+	MenuArt.draw_plate(self, Rect2(at - Vector2.ONE * 7.0, Vector2.ONE * 14.0))
 	draw_arc(at, 4.8, 0, TAU, 24, MARKET_RED, 2.1, true)
 	draw_circle(at, 1.5, MARKET_RED, true, -1.0, true)
 
@@ -347,7 +352,7 @@ func _draw_legend(box: Rect2) -> void:
 		return
 	for i in CLUBS.NAMES.size():
 		var x := box.position.x + 4.0 + i * 76.0
-		draw_rect(Rect2(x, box.end.y + 8, 7, 7), CLUBS.COLORS[i])
+		draw_texture_rect(MenuArt.STEEL, Rect2(x, box.end.y + 8, 7, 7), false, CLUBS.COLORS[i].lightened(.45))
 		draw_string(FONT, Vector2(x + 11, box.end.y + 16), CLUBS.MAP_LABELS[i],
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PAPER)
 	if not expanded or box.size.x <= 390.0 or not is_instance_valid(houses):

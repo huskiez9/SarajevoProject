@@ -24,6 +24,7 @@ const Minimap := preload("res://city/civic/minimap.gd")
 const GameMenu := preload("res://city/ui/game_menu.gd")
 const Hotbar := preload("res://city/civic/hotbar.gd")
 const HudSettings := preload("res://city/ui/hud_settings.gd")
+const SupporterThieves := preload("res://city/civic/supporter_thieves.gd")
 const Gunplay := preload("res://city/civic/gunplay.gd")
 const Gear := preload("res://city/player_gear.gd")
 const Stock := preload("res://city/civic/black_market_stock.gd")
@@ -72,6 +73,7 @@ var minimap: Minimap
 var deliveries: DayDeliveries
 var gear: Gear
 var gunplay: Gunplay
+var thieves: SupporterThieves
 var houses: NightHouses
 var custody_room: Node3D
 var custody_environment: Environment
@@ -235,6 +237,9 @@ func _add_hud() -> void:
 	gunplay.player = player
 	gunplay.houses = houses
 	add_child(gunplay)
+	thieves = SupporterThieves.new()
+	thieves.player = player
+	add_child(thieves)
 	hotbar.gear = gear
 	gear.appearance_changed.connect(hotbar.queue_redraw)
 	inventory.changed.connect(hotbar.sync_equipment)
@@ -258,6 +263,7 @@ func _add_hud() -> void:
 	menu.restore_checkpoint = _restore_checkpoint
 	menu.enter_custody = _enter_custody
 	menu.release_custody = _release_custody
+	menu.robbery_recovery = _recover_from_robbery
 	menu.travel_stop = _fast_travel_stop
 	menu.hotbar = hotbar
 	menu.start_in_menu = start_in_menu
@@ -272,6 +278,7 @@ func _add_hud() -> void:
 	layer.add_child(menu)
 	gunplay.arrested.connect(menu._caught.bind("Milicija"), CONNECT_DEFERRED)
 	gunplay.killed.connect(menu._shot_down, CONNECT_DEFERRED)
+	thieves.robbed.connect(menu._robbed, CONNECT_DEFERRED)
 
 func _apply_graphics(level: int) -> void:
 	var preset: Dictionary = HudSettings.GRAPHICS[level]
@@ -313,6 +320,8 @@ func _process(delta: float) -> void:
 	if is_instance_valid(custody_room):
 		return
 	gunplay.set_active(houses.enabled and not houses.transitioning and not houses.caught)
+	thieves.active = houses.enabled and houses.entered < 0 and not houses.transitioning and not houses.caught \
+		and player.ground_available and not thieves.resolving
 	context.set_wanted(gunplay.wanted, gunplay.hits, gunplay.blood, gunplay.prompt())
 	var current := _tile_at(player.position)
 	var activity: String = player.tram_prompt
@@ -701,6 +710,8 @@ func _enter_custody() -> void:
 	houses.reset_street_state()
 	gunplay.set_active(false)
 	gunplay.reset()
+	thieves.clear()
+	thieves.resolving = false
 	gear.set_indoor(true)
 	gear.set_process_unhandled_input(false)
 	var eyes := $Player/Eyes as Camera3D
@@ -755,6 +766,34 @@ func _release_custody() -> bool:
 	atmosphere._apply()
 	_finish_relocation(state)
 	return true
+
+
+func _recover_from_robbery() -> bool:
+	gunplay.set_active(false)
+	var center := Vector2(150.0, -160.0)
+	var stops: Array = player.tram.stops.duplicate()
+	stops.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return center.distance_squared_to(Vector2(a.position.x, a.position.z)) \
+			> center.distance_squared_to(Vector2(b.position.x, b.position.z)))
+	thieves.clear()
+	for stop: Dictionary in stops:
+		var tile := _tile_at(stop.position)
+		if not available.has(tile):
+			continue
+		var state := await _prepare_relocation(tile)
+		var landing := _travel_landing(stop) if loaded.has(tile) else Vector3.INF
+		if landing != Vector3.INF:
+			var paid := houses.inventory.confiscate_cash()
+			if paid:
+				_land_player(landing)
+				houses.reset_street_state()
+				gunplay.reset()
+			_finish_relocation(state)
+			thieves.resolving = false
+			return paid
+		_finish_relocation(state)
+	thieves.resolving = false
+	return false
 
 
 func _at_tram_stop() -> bool:

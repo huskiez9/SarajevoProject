@@ -57,7 +57,7 @@ func equip(item: String) -> void:
 	requested = false
 	wants_reload = false
 	if not kind.is_empty() and not magazines.has(kind):
-		magazines[kind] = SPECS[kind][0]
+		magazines[kind] = 0
 	view.equip(kind)
 
 
@@ -97,12 +97,12 @@ func _update_weapon(delta: float) -> void:
 	if reload_time > 0.0:
 		reload_time = maxf(0.0, reload_time - delta)
 		if reload_time == 0.0:
-			magazines[kind] = SPECS[kind][0]
+			magazines[kind] = mini(SPECS[kind][0], _ammo_count())
 		requested = false
 		wants_reload = false
 		return
 	if wants_reload or (requested and magazines[kind] == 0):
-		if magazines[kind] < SPECS[kind][0]:
+		if magazines[kind] < mini(SPECS[kind][0], _ammo_count()):
 			reload_time = SPECS[kind][3]
 			view.reload(reload_time)
 	elif shot_delay <= 0.0 and (requested or (kind == "rifle" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED \
@@ -112,7 +112,16 @@ func _update_weapon(delta: float) -> void:
 	wants_reload = false
 
 
+func _ammo_count() -> int:
+	return int(houses.inventory.items.get(Stock.AMMO[kind], 0))
+
+
 func _fire() -> void:
+	if kind.is_empty() or int(magazines.get(kind, 0)) <= 0:
+		return
+	if not houses.inventory.consume_round(Stock.AMMO[kind]):
+		magazines[kind] = 0
+		return
 	magazines[kind] -= 1
 	shot_delay = SPECS[kind][2]
 	view.fire()
@@ -163,6 +172,8 @@ func _play_shot(pitch: float, volume: float) -> void:
 
 func _update_officers(delta: float) -> void:
 	if houses.entered >= 0:
+		for officer: Guard in officers:
+			officer.hide()
 		return
 	for index in range(officers.size() - 1, -1, -1):
 		var officer := officers[index]
@@ -171,6 +182,7 @@ func _update_officers(delta: float) -> void:
 			officer_weapons.erase(officer)
 			officer.queue_free()
 			continue
+		officer.show()
 		var at := officer.global_position
 		var target := player.global_position
 		var distance := at.distance_to(target)
@@ -192,12 +204,18 @@ func _update_officers(delta: float) -> void:
 			if resolved:
 				return
 		officer.set_meta("shot_cooldown", cooldown)
-		var walking := officer._move_off_route(target, 3.7, delta, .25)
+		var walking := false
+		if not clear or distance > 10.0 or distance < 3.0:
+			walking = officer._move_off_route(target, 3.2 + float(wanted) * .12, delta, .25)
+		elif distance > .01:
+			var facing := target - at
+			facing.y = 0.0
+			officer.facing = officer.facing.lerp(facing.normalized(), minf(1.0, delta * 7.0)).normalized()
 		officer.return_trail.clear()
 		officer._animate(delta, walking)
 	reinforcement_delay -= delta
 	if reinforcement_delay <= 0.0 and officers.size() < wanted:
-		reinforcement_delay = 1.5 if officers.is_empty() else 2.5
+		reinforcement_delay = maxf(1.35, 3.0 - wanted * .28)
 		_spawn_officer()
 
 
@@ -267,4 +285,6 @@ func prompt() -> String:
 		return ""
 	if reload_time > 0.0:
 		return "Reloading"
-	return "%d / %d  ·  R Reload" % [magazines[kind], SPECS[kind][0]]
+	var total := _ammo_count()
+	var loaded := mini(magazines[kind], total)
+	return "%d loaded · %d reserve" % [loaded, total - loaded] if total > 0 else "No ammunition"

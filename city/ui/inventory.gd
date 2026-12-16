@@ -108,6 +108,11 @@ func _apply_values(config: ConfigFile) -> void:
 			if stock is Dictionary:
 				for item: String in Stock.WEAPONS:
 					stock[item] = int(Stock.GOODS[item][1])
+	if not config.get_value("inventory", "ammo_stock_added", false):
+		for stock: Variant in vendor_stocks.values():
+			if stock is Dictionary:
+				for item: String in Stock.AMMO.values():
+					stock[item] = int(Stock.GOODS[item][1])
 	changed.emit()
 
 
@@ -140,6 +145,27 @@ func buy(item: String, price: int) -> Purchase:
 	items = next_items
 	changed.emit()
 	return Purchase.BOUGHT
+
+
+func consume_round(item: String) -> bool:
+	var count := int(items.get(item, 0))
+	if count <= 0:
+		return false
+	var next_items := items.duplicate()
+	var assigned := slots.duplicate()
+	if count == 1:
+		next_items.erase(item)
+		var slot := assigned.find(item)
+		if slot >= 0:
+			assigned[slot] = ""
+	else:
+		next_items[item] = count - 1
+	if not _save(cash, next_items, assigned, claimed):
+		return false
+	items = next_items
+	slots = assigned
+	changed.emit()
+	return true
 
 
 func begin_detention(night := 0, fatal := false) -> bool:
@@ -429,6 +455,7 @@ func _inventory_config(balance: int, contents: Dictionary, assigned: PackedStrin
 	config.set_value("inventory", "vendor_night", vendor_night)
 	config.set_value("inventory", "vendor_stocks", vendor_stocks)
 	config.set_value("inventory", "weapon_stock_added", true)
+	config.set_value("inventory", "ammo_stock_added", true)
 	config.set_value("inventory", "stolen", stolen)
 	config.set_value("inventory", "scored_night", scored_night)
 	config.set_value("inventory", "night_score", night_score)

@@ -11,9 +11,13 @@ const PICKS := "Tuned picks"
 const PISTOL := "Pistol"
 const SHOTGUN := "Shotgun"
 const RIFLE := "Rifle"
+const AMMO := {"pistol": "Pistol rounds", "shotgun": "Shotgun shells", "rifle": "Rifle rounds"}
 const WEAPONS := {PISTOL: "pistol", SHOTGUN: "shotgun", RIFLE: "rifle"}
 
 const GOODS := {
+	"Pistol rounds": [1, 36, "One pistol round."],
+	"Shotgun shells": [2, 20, "One shotgun shell."],
+	"Rifle rounds": [2, 42, "One rifle round."],
 	PISTOL: [38, 1, "Compact sidearm. Quick reload. Equip in a quick slot."],
 	SHOTGUN: [62, 1, "Short-range spread and heavy recoil. Equip in a quick slot."],
 	RIFLE: [82, 1, "Longer reach and continuous fire. Equip in a quick slot."],

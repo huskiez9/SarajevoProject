@@ -1,5 +1,6 @@
 extends CharacterBody3D
 
+const Cape := preload("res://city/ui/cape_edges.gd")
 const Stock := preload("res://city/civic/black_market_stock.gd")
 
 signal noise_emitted(origin: Vector3, radius: float)
@@ -55,6 +56,15 @@ var pebble_velocity := Vector3.ZERO
 var pebble_life := 0.0
 var pebble_cooldown := 0.0
 var pebble_requested := false
+var cape := Cape.new()
+var cape_turn := 0.0
+var glide_pitch := 0.0
+var gliding := false
+var air_peak := 0.0
+var grip_requested := false
+var gripped := false
+var grip_normal := Vector3.ZERO
+var grip_delay := 0.0
 
 @onready var rest_eye_position: Vector3 = $Eyes.position
 @onready var rest_fov: float = $Eyes.fov
@@ -63,6 +73,8 @@ var pebble_requested := false
 @onready var spawn: Vector3 = position
 
 func _ready() -> void:
+	eyes.add_child(cape)
+	air_peak = global_position.y
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	footstep_player = AudioStreamPlayer.new()
 	add_child(footstep_player)
@@ -89,6 +101,11 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	var blend := 1.0 - exp(-delta * 9.0)
+	var old_pitch := glide_pitch
+	glide_pitch = lerpf(glide_pitch, -.20 if gliding else 0.0, blend)
+	eyes.rotation.x += glide_pitch - old_pitch
+	cape.pose(delta, gliding, cape_turn)
+	cape_turn = 0.0
 	stride_strength = lerpf(stride_strength, clampf(stride_speed / WALK_SPEED, 0.0, 1.25), blend)
 	stride_phase = fmod(stride_phase + delta * stride_speed * 1.65, TAU)
 	var sway := sin(stride_phase) * stride_strength
@@ -99,6 +116,10 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		if event.physical_keycode == KEY_Q and not flying and tram_car < 0:
+			grip_requested = true
+			get_viewport().set_input_as_handled()
+			return
 		if event.physical_keycode == KEY_C and not flying and tram_car < 0:
 			sneaking = not sneaking
 			get_viewport().set_input_as_handled()
@@ -126,11 +147,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
+		cape_turn += -event.relative.x * MOUSE_SENSITIVITY
 		eyes.rotation.x = clampf(eyes.rotation.x - event.relative.y * MOUSE_SENSITIVITY, -1.5, 1.5)
 
 func _physics_process(delta: float) -> void:
 	stride_speed = 0.0
 	sprinting = false
+	gliding = false
+	grip_delay = maxf(0.0, grip_delay - delta)
 	var jump_down := Input.is_physical_key_pressed(KEY_SPACE)
 	var jump_pressed := jump_down and not jump_held
 	jump_held = jump_down
@@ -146,6 +170,7 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 		return
 	if _update_tram():
+		gripped = false
 		carries_swing_momentum = false
 		return
 	if flight_toggle_requested:
@@ -154,6 +179,8 @@ func _physics_process(delta: float) -> void:
 	if flying:
 		carries_swing_momentum = false
 		_fly(delta)
+		return
+	if _wall_grip(jump_pressed):
 		return
 	if is_instance_valid(gear) and gear.reel(delta):
 		carries_swing_momentum = true
@@ -190,6 +217,16 @@ func _physics_process(delta: float) -> void:
 		jump_buffer = JUMP_BUFFER
 	_consume_jump()
 
+	if was_grounded:
+		air_peak = global_position.y
+	else:
+		air_peak = maxf(air_peak, global_position.y)
+	if not was_grounded and velocity.y < -1.0 and air_peak - global_position.y > 1.8 \
+			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_physical_key_pressed(KEY_SHIFT) \
+			and (not is_instance_valid(gear) or (not gear.indoor and not gear.can_swing())):
+		_glide(direction, delta)
+		return
+
 	var speed := SNEAK_SPEED if sneaking else (RUN_SPEED if Input.is_physical_key_pressed(KEY_SHIFT) else WALK_SPEED)
 	if (not was_grounded or velocity.y > 0.0) and is_instance_valid(gear) and gear.can_swing():
 		if was_grounded:
@@ -215,6 +252,52 @@ func _physics_process(delta: float) -> void:
 	_update_footsteps(delta, was_grounded, impact_speed)
 	if was_grounded and is_on_wall() and not direction.is_zero_approx() and velocity.y <= 0.0:
 		_step_over_curb(direction * speed * delta)
+
+func _wall_grip(jump_pressed: bool) -> bool:
+	if not gripped and not grip_requested:
+		return false
+	var attempt := grip_requested
+	grip_requested = false
+	if is_instance_valid(gear) and gear.indoor:
+		gripped = false
+		return false
+	var forward := -global_basis.z if not gripped else -grip_normal
+	var at := global_position + Vector3.UP * .88
+	var ray := PhysicsRayQueryParameters3D.create(at, at + forward * .82, 1, [get_rid()])
+	var wall := get_world_3d().direct_space_state.intersect_ray(ray)
+	if wall.is_empty() or absf(wall.normal.y) > .29:
+		gripped = false
+		return false
+	if not gripped:
+		if not attempt or grip_delay > 0.0:
+			return false
+		gripped = true
+		grip_delay = .5
+		grip_normal = wall.normal
+		velocity = Vector3.ZERO
+		jump_buffer = 0.0
+		return true
+	if jump_pressed and grip_delay <= 0.0:
+		gripped = false
+		velocity = Vector3.UP * 5.75 + grip_normal * 2.15
+		carries_swing_momentum = true
+		move_and_slide()
+	else:
+		velocity = Vector3.ZERO
+	return true
+
+
+func _glide(direction: Vector3, delta: float) -> void:
+	gliding = true
+	var forward := -global_basis.z
+	var heading := (forward + direction * .43).normalized()
+	var target := heading * 11.8
+	target.y = -3.25
+	velocity = velocity.move_toward(target, 20.0 * delta)
+	move_and_slide()
+	if is_on_floor():
+		gliding = false
+
 
 func _consume_jump() -> void:
 	if jump_buffer <= 0.0 or ledge_grace <= 0.0:
@@ -294,6 +377,11 @@ func _advance_pebble(delta: float) -> void:
 
 
 func reset_stealth_motion() -> void:
+	gripped = false
+	grip_requested = false
+	grip_delay = 0.0
+	gliding = false
+	air_peak = global_position.y
 	jump_buffer = 0.0
 	ledge_grace = 0.0
 	footstep_distance = 0.0

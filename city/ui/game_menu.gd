@@ -22,8 +22,8 @@ const FARE := 5
 const FIELD_GUIDE := [
 	["DAYLIGHT", "Press Y at a courier board. Keep making deliveries to earn a route bonus. At a tram stop, T opens Line 3 tickets for 5 KM. F boards a stopped tram and Space gets you off."],
 	["MIST", "Open the map with M and find the numbered heist pin. At its entrance, press B to scout it. That lock opens 30% faster tonight. You can still finish a delivery already in hand."],
-	["NIGHT", "Equip your lockpick and hold E at the entrance. C toggles sneak, G throws a pebble, and R cuts a nearby street lamp when you have no rope out. Watch the guards’ beams and the alert meter. Tonight’s haul only counts toward your record if you make it to dawn. The red market pin leads to a fence. Drag items across the counter and confirm Buy or Sell. Killing NPCs brings armed police. Surrender by letting an officer reach you."],
-	["MOVEMENT & TOOLS", "WASD moves, Shift runs, and Space jumps or swims. Press I for your backpack. Assign tools to 1–3 and click to use them. Hold R to reel toward an attached hook. Hold Space to climb if the hook is directly overhead. Weapons use Click to fire and R to reload."],
+	["NIGHT", "Equip your lockpick and hold E at the entrance. C toggles sneak, G throws a pebble, and R cuts a nearby street lamp when you have no rope out. Watch the guards’ beams and the alert meter. Tonight’s haul only counts toward your record if you make it to dawn. The red market pin leads to a fence. Drag items across the counter and confirm Buy or Sell. Killing NPCs brings armed police. Surrender by letting an officer reach you. Thieves roam the blue and burgundy supporter districts day and night."],
+	["MOVEMENT & TOOLS", "WASD moves, Shift runs, and Space jumps or swims. Press I for your backpack. Assign tools to 1–3 and click to use them. Hold R to reel toward an attached hook. Hold Space to climb if the hook is directly overhead. Hold Shift during a long fall to glide. Press Q near a wall to stick, wait half a second, then jump and press Q to grab again. Weapons use Click to fire and R to reload with matching ammo."],
 ]
 
 enum Screen { PLAY, TITLE, PAUSE, SETTINGS, MAP, INVENTORY, SHOP, TICKETS, SAVES, CAUGHT, CUSTODY, GUIDE, BLACK_MARKET }
@@ -58,6 +58,7 @@ var card: PanelContainer
 var content: VBoxContainer
 var enter_custody: Callable
 var release_custody: Callable
+var robbery_recovery: Callable
 var custody_remaining := 0.0
 var fatal_release_pending := false
 var custody_clock: Label
@@ -212,6 +213,24 @@ func _set_wipe_progress(progress: float) -> void:
 
 func _draw_menu_wipe() -> void:
 	wipe.draw_texture_rect(MenuArt.STEEL, Rect2(Vector2.ZERO, wipe.size), false)
+
+
+func _robbed() -> void:
+	if traveling or screen != Screen.PLAY:
+		return
+	traveling = true
+	get_tree().paused = true
+	_wipe_to(_finish_robbery, false)
+
+
+func _finish_robbery() -> void:
+	var relocated: bool = await robbery_recovery.call()
+	get_tree().paused = false
+	traveling = false
+	if relocated:
+		context.show_notice("Robbed · You woke up at the outskirts without your cash", 6.0)
+	else:
+		context.show_notice("Could not complete the robbery relocation", 5.0)
 
 
 func _shot_down() -> void:

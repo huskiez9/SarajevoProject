@@ -66,7 +66,7 @@ func setup(model: Inventory, dealer: int, date: int, height: float) -> void:
 	wallet.modulate = MenuArt.STAMP_INK
 	add_child(wallet)
 	var help := Label.new()
-	help.text = "Drag items across the counter or click to stage one. Click a staged item to undo. Esc leaves the counter."
+	help.text = "Drag items across the counter or click to stage one. Shift-click ammunition to stage up to five. Esc leaves the counter."
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(help)
 	panels = GridContainer.new()
@@ -233,16 +233,17 @@ func drop_item(side: int, data: Dictionary) -> void:
 	var source: int = data.side
 	var cart := (purchases if source == BACKPACK else sales) if data.staged else (sales if source == BACKPACK else purchases)
 	var count := int(cart.get(item, 0))
+	var step := 5 if item in Stock.AMMO.values() and Input.is_physical_key_pressed(KEY_SHIFT) else 1
 	if data.staged:
-		if count <= 1:
+		if count <= step:
 			cart.erase(item)
 		else:
-			cart[item] = count - 1
+			cart[item] = count - step
 	else:
 		var available := inventory.items if source == BACKPACK else inventory.market_stock(site, night)
 		if count >= int(available.get(item, 0)):
 			return
-		cart[item] = count + 1
+		cart[item] = mini(count + step, int(available.get(item, 0)))
 	status.text = ""
 	_refresh()
 
