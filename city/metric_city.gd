@@ -732,9 +732,12 @@ func _release_custody() -> bool:
 			var stop: int = player.tram.closest_stop_index(Custody.TRAM_PLATFORM)
 			if stop >= 0:
 				landing = _travel_landing(player.tram.stops[stop])
+	var fatal := houses.inventory.fatal_detention
 	if landing == Vector3.INF or not houses.inventory.confiscate_cash():
 		_finish_relocation(state)
 		return false
+	if fatal:
+		gunplay.magazines.clear()
 	$Player/Eyes.environment = custody_environment
 	custody_environment = null
 	custody_room.queue_free()
