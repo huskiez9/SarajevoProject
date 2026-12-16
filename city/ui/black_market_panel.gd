@@ -66,7 +66,7 @@ func setup(model: Inventory, dealer: int, date: int, height: float) -> void:
 	wallet.modulate = MenuArt.STAMP_INK
 	add_child(wallet)
 	var help := Label.new()
-	help.text = "Drag items across the counter or click to stage one. Shift-click ammunition to stage up to five. Esc leaves the counter."
+	help.text = "Click or drag to stage a trade. Shift-click ammo to stage up to five. Esc leaves the counter."
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(help)
 	panels = GridContainer.new()
@@ -191,6 +191,16 @@ func _fill(rows: VBoxContainer, contents: Dictionary, side: int, staged: bool) -
 		child.queue_free()
 	var names := contents.keys()
 	names.sort()
+	if side == DEALER and not staged:
+		var paired: Array = []
+		for weapon: String in Stock.WEAPONS:
+			var ammunition: String = Stock.AMMO[Stock.WEAPONS[weapon]]
+			for item: String in [weapon, ammunition]:
+				if names.has(item):
+					names.erase(item)
+					paired.append(item)
+		paired.append_array(names)
+		names = paired
 	for item: String in names:
 		var count := int(contents[item]) - int(offset.get(item, 0))
 		if count <= 0:

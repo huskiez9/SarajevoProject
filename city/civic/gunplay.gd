@@ -32,6 +32,7 @@ var reload_time := 0.0
 var shot_delay := 0.0
 var reinforcement_delay := 0.0
 var hit_delay := 0.0
+var indoors := false
 var active := false
 var resolved := false
 var officers: Array[Guard] = []
@@ -46,6 +47,7 @@ func _ready() -> void:
 	audio.stream = SHOTS
 	audio.max_polyphony = 3
 	add_child(audio)
+	houses.inventory.changed.connect(_reconcile_magazines)
 
 
 func equip(item: String) -> void:
@@ -116,20 +118,32 @@ func _ammo_count() -> int:
 	return int(houses.inventory.items.get(Stock.AMMO[kind], 0))
 
 
+func _reconcile_magazines() -> void:
+	for item: String in Stock.WEAPONS:
+		var weapon: String = Stock.WEAPONS[item]
+		if not magazines.has(weapon):
+			continue
+		if houses.inventory.items.has(item):
+			magazines[weapon] = mini(magazines[weapon], houses.inventory.items.get(Stock.AMMO[weapon], 0))
+		else:
+			magazines[weapon] = 0
+
+
 func _fire() -> void:
-	if kind.is_empty() or int(magazines.get(kind, 0)) <= 0:
+	var weapon := kind
+	var loaded := int(magazines.get(weapon, 0))
+	if weapon.is_empty() or loaded <= 0:
 		return
-	if not houses.inventory.consume_round(Stock.AMMO[kind]):
-		magazines[kind] = 0
+	if not houses.inventory.consume_round(Stock.AMMO[weapon]):
 		return
-	magazines[kind] -= 1
-	shot_delay = SPECS[kind][2]
+	magazines[weapon] = mini(loaded - 1, houses.inventory.items.get(Stock.AMMO[weapon], 0))
+	shot_delay = SPECS[weapon][2]
 	view.fire()
-	_play_shot(.84 if kind == "shotgun" else (1.19 if kind == "pistol" else 1.0), -14.0)
+	_play_shot(.84 if weapon == "shotgun" else (1.19 if weapon == "pistol" else 1.0), -14.0)
 	player.noise_emitted.emit(player.global_position, 34.0)
 	var start := eyes.global_position
 	var direction := -eyes.global_basis.z
-	var reach: float = SPECS[kind][1]
+	var reach: float = SPECS[weapon][1]
 	var wall := get_world_3d().direct_space_state.intersect_ray(
 		PhysicsRayQueryParameters3D.create(start, start + direction * reach, 5, [player.get_rid()]))
 	var closest := reach if wall.is_empty() else start.distance_to(wall.position)
@@ -144,14 +158,14 @@ func _fire() -> void:
 			continue
 		var miss := offset - direction * depth
 		var radius := Vector3(.36, .76, .36)
-		if kind == "shotgun":
+		if weapon == "shotgun":
 			radius += Vector3.ONE * minf(.24, depth * .016)
 		if (miss / radius).length_squared() < 1.0:
 			target = actor
 			closest = depth
 	if target == null:
 		return
-	var health := int(target.get_meta("combat_health", 1)) - (2 if kind == "shotgun" else 1)
+	var health := int(target.get_meta("combat_health", 1)) - (2 if weapon == "shotgun" else 1)
 	target.set_meta("combat_health", health)
 	if health <= 0:
 		target.set_meta("combat_down", true)
@@ -172,9 +186,15 @@ func _play_shot(pitch: float, volume: float) -> void:
 
 func _update_officers(delta: float) -> void:
 	if houses.entered >= 0:
-		for officer: Guard in officers:
-			officer.hide()
+		if not indoors:
+			indoors = true
+			for officer: Guard in officers:
+				officer.hide()
 		return
+	if indoors:
+		indoors = false
+		for officer: Guard in officers:
+			officer.set_meta("shot_cooldown", maxf(.75, float(officer.get_meta("shot_cooldown", 0.0))))
 	for index in range(officers.size() - 1, -1, -1):
 		var officer := officers[index]
 		if officer.get_meta("combat_down", false) or officer.global_position.distance_squared_to(player.global_position) > 58.0 ** 2:
@@ -220,8 +240,9 @@ func _update_officers(delta: float) -> void:
 
 
 func _spawn_officer() -> void:
-	var heading := eyes.global_basis.z
+	var heading := player.global_basis.z
 	heading.y = 0.0
+	heading = heading.normalized()
 	for index in 6:
 		var bearing := heading.rotated(Vector3.UP, float(index) * TAU / 6.0)
 		var turn := Vector3.UP.cross(bearing)
@@ -260,6 +281,7 @@ func _take_hit() -> void:
 
 
 func reset() -> void:
+	indoors = false
 	wanted = 0
 	hits = 0
 	blood = 0.0
@@ -287,4 +309,6 @@ func prompt() -> String:
 		return "Reloading"
 	var total := _ammo_count()
 	var loaded := mini(magazines[kind], total)
-	return "%d loaded · %d reserve" % [loaded, total - loaded] if total > 0 else "No ammunition"
+	if total <= 0:
+		return "No ammunition"
+	return "R  Reload · %d reserve" % total if loaded == 0 else "%d loaded · %d reserve" % [loaded, total - loaded]

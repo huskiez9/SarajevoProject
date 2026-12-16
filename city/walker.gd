@@ -65,6 +65,7 @@ var grip_requested := false
 var gripped := false
 var grip_normal := Vector3.ZERO
 var grip_delay := 0.0
+var grip_jump_buffer := 0.0
 
 @onready var rest_eye_position: Vector3 = $Eyes.position
 @onready var rest_fov: float = $Eyes.fov
@@ -101,9 +102,9 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	var blend := 1.0 - exp(-delta * 9.0)
-	var old_pitch := glide_pitch
-	glide_pitch = lerpf(glide_pitch, -.20 if gliding else 0.0, blend)
-	eyes.rotation.x += glide_pitch - old_pitch
+	var look_pitch := clampf(eyes.rotation.x - glide_pitch, -1.5, 1.5)
+	glide_pitch = maxf(-1.5 - look_pitch, lerpf(glide_pitch, -.20 if gliding else 0.0, blend))
+	eyes.rotation.x = look_pitch + glide_pitch
 	cape.pose(delta, gliding, cape_turn)
 	cape_turn = 0.0
 	stride_strength = lerpf(stride_strength, clampf(stride_speed / WALK_SPEED, 0.0, 1.25), blend)
@@ -148,13 +149,16 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
 		cape_turn += -event.relative.x * MOUSE_SENSITIVITY
-		eyes.rotation.x = clampf(eyes.rotation.x - event.relative.y * MOUSE_SENSITIVITY, -1.5, 1.5)
+		var look_pitch := clampf(eyes.rotation.x - glide_pitch - event.relative.y * MOUSE_SENSITIVITY, -1.5, 1.5)
+		glide_pitch = maxf(-1.5 - look_pitch, glide_pitch)
+		eyes.rotation.x = look_pitch + glide_pitch
 
 func _physics_process(delta: float) -> void:
 	stride_speed = 0.0
 	sprinting = false
 	gliding = false
 	grip_delay = maxf(0.0, grip_delay - delta)
+	grip_jump_buffer = maxf(0.0, grip_jump_buffer - delta)
 	var jump_down := Input.is_physical_key_pressed(KEY_SPACE)
 	var jump_pressed := jump_down and not jump_held
 	jump_held = jump_down
@@ -171,12 +175,17 @@ func _physics_process(delta: float) -> void:
 		return
 	if _update_tram():
 		gripped = false
+		grip_requested = false
+		air_peak = global_position.y
 		carries_swing_momentum = false
 		return
 	if flight_toggle_requested:
 		flight_toggle_requested = false
 		_toggle_flight()
 	if flying:
+		gripped = false
+		grip_requested = false
+		air_peak = global_position.y
 		carries_swing_momentum = false
 		_fly(delta)
 		return
@@ -193,6 +202,7 @@ func _physics_process(delta: float) -> void:
 	if river_motion:
 		var water: Dictionary = river_motion.sample(self)
 		if not water.is_empty():
+			air_peak = global_position.y
 			carries_swing_momentum = false
 			var paddle := Input.is_physical_key_pressed(KEY_SPACE)
 			river_motion.advance(self, water, direction, delta, paddle)
@@ -273,12 +283,18 @@ func _wall_grip(jump_pressed: bool) -> bool:
 			return false
 		gripped = true
 		grip_delay = .5
+		grip_jump_buffer = 0.0
+		if is_instance_valid(gear) and gear.is_deployed():
+			gear._release()
 		grip_normal = wall.normal
 		velocity = Vector3.ZERO
 		jump_buffer = 0.0
 		return true
-	if jump_pressed and grip_delay <= 0.0:
+	if jump_pressed:
+		grip_jump_buffer = JUMP_BUFFER
+	if grip_jump_buffer > 0.0 and grip_delay <= 0.0:
 		gripped = false
+		grip_jump_buffer = 0.0
 		velocity = Vector3.UP * 5.75 + grip_normal * 2.15
 		carries_swing_momentum = true
 		move_and_slide()
@@ -291,12 +307,13 @@ func _glide(direction: Vector3, delta: float) -> void:
 	gliding = true
 	var forward := -global_basis.z
 	var heading := (forward + direction * .43).normalized()
-	var target := heading * 11.8
-	target.y = -3.25
-	velocity = velocity.move_toward(target, 20.0 * delta)
+	var horizontal := Vector3(velocity.x, 0.0, velocity.z).move_toward(heading * 11.8, 20.0 * delta)
+	velocity = horizontal + Vector3.UP * move_toward(velocity.y, -3.25, 23.0 * delta)
+	carries_swing_momentum = true
 	move_and_slide()
 	if is_on_floor():
 		gliding = false
+		carries_swing_momentum = false
 
 
 func _consume_jump() -> void:
@@ -380,7 +397,12 @@ func reset_stealth_motion() -> void:
 	gripped = false
 	grip_requested = false
 	grip_delay = 0.0
+	grip_jump_buffer = 0.0
 	gliding = false
+	eyes.rotation.x -= glide_pitch
+	glide_pitch = 0.0
+	cape_turn = 0.0
+	cape.clear_pose()
 	air_peak = global_position.y
 	jump_buffer = 0.0
 	ledge_grace = 0.0
@@ -503,6 +525,7 @@ func land_fast_travel(location: Vector3) -> void:
 	ground_available = true
 	velocity = Vector3.ZERO
 	global_position = location
+	air_peak = location.y
 	reset_physics_interpolation()
 
 

@@ -148,6 +148,8 @@ func buy(item: String, price: int) -> Purchase:
 
 
 func consume_round(item: String) -> bool:
+	if item not in Stock.AMMO.values():
+		return false
 	var count := int(items.get(item, 0))
 	if count <= 0:
 		return false
@@ -160,10 +162,20 @@ func consume_round(item: String) -> bool:
 			assigned[slot] = ""
 	else:
 		next_items[item] = count - 1
-	if not _save(cash, next_items, assigned, claimed):
+	var next_stolen := stolen.duplicate()
+	if next_stolen.has(item):
+		var remaining := mini(int(next_stolen[item]), count - 1)
+		if remaining <= 0:
+			next_stolen.erase(item)
+		else:
+			next_stolen[item] = remaining
+	var config := _inventory_config(cash, next_items, assigned, claimed)
+	config.set_value("inventory", "stolen", next_stolen)
+	if not _write_config(config, working_path):
 		return false
 	items = next_items
 	slots = assigned
+	stolen = next_stolen
 	changed.emit()
 	return true
 

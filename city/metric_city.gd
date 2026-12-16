@@ -278,7 +278,9 @@ func _add_hud() -> void:
 	layer.add_child(menu)
 	gunplay.arrested.connect(menu._caught.bind("Milicija"), CONNECT_DEFERRED)
 	gunplay.killed.connect(menu._shot_down, CONNECT_DEFERRED)
-	thieves.robbed.connect(menu._robbed, CONNECT_DEFERRED)
+	thieves.robbed.connect(func() -> void:
+		if not menu._robbed():
+			thieves.resolving = false, CONNECT_DEFERRED)
 
 func _apply_graphics(level: int) -> void:
 	var preset: Dictionary = HudSettings.GRAPHICS[level]

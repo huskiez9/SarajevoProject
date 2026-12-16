@@ -148,7 +148,7 @@ func _draw_landscape(box: Rect2, world_position: Vector2) -> void:
 			for cropped: PackedVector2Array in Geometry2D.intersect_polygons(polygon, clip):
 				var uv := PackedVector2Array()
 				for pixel: Vector2 in cropped:
-					uv.append(pixel / 88.0)
+					uv.append((source.position + (pixel - box.position) / box.size * source.size) / 80.0)
 				draw_colored_polygon(cropped, Color(tint, .22))
 				draw_polygon(cropped, PackedColorArray([Color(tint.lightened(.45), .61)]), uv, MenuArt.STEEL)
 				cropped.append(cropped[0])
@@ -160,6 +160,13 @@ func _draw_landscape(box: Rect2, world_position: Vector2) -> void:
 	var pin := _map_point(world_position, source, box).clamp(box.position + Vector2.ONE * 9, box.end - Vector2.ONE * 9)
 	_draw_player(pin)
 	draw_rect(box, GOLD, false)
+	if expanded and box.size.x >= 280.0 and not CLUBS.district_at(world_position).is_empty():
+		var caption := "THIEVES ACTIVE DAY AND NIGHT"
+		var width := FONT.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+		var plaque := Rect2(box.position + Vector2(9, 9), Vector2(width + 18.0, 22.0))
+		MenuArt.draw_plate(self, plaque)
+		draw_string(FONT, plaque.position + Vector2(9, 15), caption, HORIZONTAL_ALIGNMENT_LEFT,
+			-1.0, 11, MenuArt.WARNING)
 	var north := Vector2(box.end.x - 11, box.position.y + 11)
 	MenuArt.draw_plate(self, Rect2(north - Vector2.ONE * 8, Vector2.ONE * 16))
 	draw_string(FONT, north + Vector2(-3, 3), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, PAPER)

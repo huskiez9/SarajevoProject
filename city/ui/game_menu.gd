@@ -59,6 +59,7 @@ var content: VBoxContainer
 var enter_custody: Callable
 var release_custody: Callable
 var robbery_recovery: Callable
+var robbery_in_progress := false
 var custody_remaining := 0.0
 var fatal_release_pending := false
 var custody_clock: Label
@@ -215,18 +216,30 @@ func _draw_menu_wipe() -> void:
 	wipe.draw_texture_rect(MenuArt.STEEL, Rect2(Vector2.ZERO, wipe.size), false)
 
 
-func _robbed() -> void:
-	if traveling or screen != Screen.PLAY:
-		return
+func _robbed() -> bool:
+	if traveling or wipe.visible or screen != Screen.PLAY:
+		return false
 	traveling = true
+	robbery_in_progress = true
 	get_tree().paused = true
-	_wipe_to(_finish_robbery, false)
+	_finish_robbery()
+	return true
 
 
 func _finish_robbery() -> void:
+	wipe.show()
+	_set_wipe_progress(0.0)
+	var cover := wipe.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	cover.tween_method(_set_wipe_progress, 0.0, 1.0, .28).set_trans(Tween.TRANS_SINE)
+	await cover.finished
 	var relocated: bool = await robbery_recovery.call()
+	var reveal := wipe.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	reveal.tween_method(_set_wipe_progress, 1.0, 0.0, .32).set_trans(Tween.TRANS_SINE)
+	await reveal.finished
+	wipe.hide()
 	get_tree().paused = false
 	traveling = false
+	robbery_in_progress = false
 	if relocated:
 		context.show_notice("Robbed · You woke up at the outskirts without your cash", 6.0)
 	else:
@@ -238,7 +251,7 @@ func _shot_down() -> void:
 
 
 func _caught(location: String, fatal := false) -> void:
-	if screen in [Screen.CAUGHT, Screen.CUSTODY]:
+	if robbery_in_progress or screen in [Screen.CAUGHT, Screen.CUSTODY]:
 		return
 	captured_at = location
 	inventory.begin_detention(atmosphere.day_number if atmosphere.is_night() else 0, fatal)
