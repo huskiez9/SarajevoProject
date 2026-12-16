@@ -1,5 +1,6 @@
 extends VBoxContainer
 
+const Tools := preload("res://city/ui/tool_sprites.gd")
 const MenuArt := preload("res://city/ui/menu_art.gd")
 const Inventory := preload("res://city/ui/inventory.gd")
 const Sprites := preload("res://city/ui/item_sprites.gd")
@@ -53,6 +54,7 @@ func setup(model: Inventory, stock: Array = [], stall := -1,
 		_section("Quickbar")
 		quickbar.add_theme_constant_override("separation", 4)
 		add_child(quickbar)
+		_add_core_tools()
 		selection.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		add_child(selection)
 		var help := Label.new()
@@ -73,6 +75,30 @@ func setup(model: Inventory, stock: Array = [], stall := -1,
 	feedback.add_theme_color_override("font_color", MenuArt.BRASS)
 	add_child(feedback)
 	_refresh()
+
+
+func _add_core_tools() -> void:
+	_section("Permanent tools")
+	var row := HBoxContainer.new()
+	add_child(row)
+	var hint := Label.new()
+	hint.custom_minimum_size.y = 15.0
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color("#b9b9bbd0"))
+	for index in Tools.START_TOOLS.size():
+		var button := Button.new()
+		button.icon = Tools.texture_for(Tools.START_TOOLS[index])
+		button.text = str(index + 4)
+		button.custom_minimum_size = Vector2(40, 25)
+		button.add_theme_constant_override("icon_max_width", 18)
+		button.add_theme_stylebox_override("normal", MenuArt.frame(Color("#2d2d30"), Color("#626267")))
+		button.add_theme_stylebox_override("hover", MenuArt.frame(Color("#39393d"), Color("#7d7d82")))
+		button.modulate = Color("#b4b4b7")
+		button.focus_mode = Control.FOCUS_NONE
+		button.mouse_entered.connect(func() -> void: hint.text = Tools.TOOL_HINTS[index])
+		button.mouse_exited.connect(func() -> void: hint.text = "")
+		row.add_child(button)
+	add_child(hint)
 
 
 func set_available_width(width: float) -> void:
@@ -172,8 +198,10 @@ func _refresh() -> void:
 	_clear(grid)
 	_clear(quickbar)
 	var names: Array = inventory.items.keys()
+	for tool: String in Tools.START_TOOLS:
+		names.erase(tool)
 	names.sort()
-	if not inventory.items.has(selected_item):
+	if not names.has(selected_item):
 		selected_item = str(names[0]) if not names.is_empty() else ""
 	var count := ceili(float(maxi(MINIMUM_CELLS, names.size())) / grid_columns) * grid_columns
 	var next_focus: ItemSlot

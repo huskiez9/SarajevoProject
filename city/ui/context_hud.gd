@@ -133,7 +133,7 @@ func set_layout(factor: float, show_preview: bool, map_bounds: Rect2) -> void:
 
 func _draw() -> void:
 	if preview:
-		_draw_chip("E  Browse market stall", 116.0, 1.0, true)
+		_draw_chip("E  Browse market stall", 157.0, 1.0, true)
 		return
 	if blood > 0.0:
 		draw_texture_rect(BLOOD_EDGE, Rect2(Vector2.ZERO, size), false, Color(1.0, .90, .85, blood * .80))
@@ -153,9 +153,9 @@ func _draw() -> void:
 			draw_line(center + direction * 4.0, center + direction * 8.0, MenuArt.INK, 3.0)
 			draw_line(center + direction * 4.0, center + direction * 8.0, PAPER, 1.0)
 	if not action.is_empty():
-		_draw_chip(action, 116.0, 1.0, true, lock_progress)
+		_draw_chip(action, 157.0, 1.0, true, lock_progress)
 	if notice_time > 0.0 and not notice.is_empty():
-		var notice_bottom := 116.0 if action.is_empty() else 150.0
+		var notice_bottom := 157.0 if action.is_empty() else 191.0
 		_draw_chip(notice, notice_bottom, minf(notice_time * 2.0, 1.0), false)
 
 

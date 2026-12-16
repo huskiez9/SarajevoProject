@@ -19,7 +19,7 @@ var cash := STARTING_CASH
 var detained := false
 var fatal_detention := false
 var items: Dictionary[String, int] = {}
-var slots := PackedStringArray(Sprites.START_TOOLS)
+var slots := PackedStringArray(["", "", ""])
 var claimed: Dictionary[String, bool] = {}
 var stolen: Dictionary[String, int] = {}
 var scored_night := 0
@@ -43,10 +43,7 @@ func _apply_values(config: ConfigFile) -> void:
 	claimed.clear()
 	detained = config.get_value("inventory", "detained", false) == true
 	fatal_detention = detained and config.get_value("inventory", "fatal_detention", false) == true
-	slots = PackedStringArray(Sprites.START_TOOLS)
-	if not config.get_value("inventory", "starter_tools_initialized", false):
-		for tool: String in Sprites.START_TOOLS:
-			items[tool] = 1
+	slots = PackedStringArray(["", "", ""])
 	cash = STARTING_CASH
 	var balance: Variant = config.get_value("inventory", "cash", STARTING_CASH)
 	if balance is int and balance >= 0:
@@ -57,17 +54,14 @@ func _apply_values(config: ConfigFile) -> void:
 			var count: Variant = saved_items[item]
 			if item is String and not item.is_empty() and count is int and count > 0:
 				items[item] = count
+	for tool: String in Sprites.START_TOOLS:
+		items[tool] = 1
 	var saved_slots: Variant = config.get_value("inventory", "slots", PackedStringArray())
 	if saved_slots is PackedStringArray:
 		slots.fill("")
 		for i in mini(saved_slots.size(), SLOT_COUNT):
-			if items.has(saved_slots[i]) and not slots.has(saved_slots[i]):
+			if items.has(saved_slots[i]) and not slots.has(saved_slots[i]) and not saved_slots[i] in Sprites.START_TOOLS:
 				slots[i] = saved_slots[i]
-	if not config.get_value("inventory", "starter_tools_initialized", false):
-		for tool: String in Sprites.START_TOOLS:
-			var empty := slots.find("")
-			if empty >= 0 and not slots.has(tool):
-				slots[empty] = tool
 	var collected: Variant = config.get_value("inventory", "claimed", {})
 	if collected is Dictionary:
 		for id: Variant in collected:
@@ -135,6 +129,8 @@ func _restore_stolen_from_claims() -> void:
 
 
 func buy(item: String, price: int) -> Purchase:
+	if item in Sprites.START_TOOLS:
+		return Purchase.SAVE_FAILED
 	if price > cash:
 		return Purchase.TOO_EXPENSIVE
 	var next_items := items.duplicate()
@@ -197,7 +193,7 @@ func confiscate_cash() -> bool:
 		remaining = {}
 		for tool: String in Sprites.START_TOOLS:
 			remaining[tool] = 1
-		assigned = PackedStringArray(Sprites.START_TOOLS)
+		assigned = PackedStringArray(["", "", ""])
 	var config := _inventory_config(0, remaining, assigned, claimed)
 	config.set_value("inventory", "detained", false)
 	config.set_value("inventory", "fatal_detention", false)
@@ -242,6 +238,8 @@ func pay_fare(fare: int) -> bool:
 
 
 func assign(item: String, slot: int) -> bool:
+	if item in Sprites.START_TOOLS:
+		return false
 	if not items.has(item) or slot < 0 or slot >= SLOT_COUNT:
 		return false
 	var next_slots := slots.duplicate()
@@ -333,10 +331,10 @@ func buy_price(item: String) -> int:
 
 func market_stock(site: int, night: int) -> Dictionary:
 	var saved: Variant = vendor_stocks.get(site)
-	if vendor_night == night and saved is Dictionary:
-		return saved.duplicate()
-	return Stock.restock()
-
+	var stock: Dictionary = saved.duplicate() if vendor_night == night and saved is Dictionary else Stock.restock()
+	for tool: String in Sprites.START_TOOLS:
+		stock.erase(tool)
+	return stock
 
 func trade(site: int, night: int, cart: Dictionary, buying: bool) -> Purchase:
 	if site < 0 or night < 1 or cart.is_empty():
@@ -347,6 +345,8 @@ func trade(site: int, night: int, cart: Dictionary, buying: bool) -> Purchase:
 	var marked := stolen.duplicate()
 	var total := 0
 	for item: String in cart:
+		if item in Sprites.START_TOOLS:
+			return Purchase.SAVE_FAILED
 		var count: int = cart[item]
 		if count <= 0 or count > int(stock.get(item, 0) if buying else contents.get(item, 0)):
 			return Purchase.SAVE_FAILED

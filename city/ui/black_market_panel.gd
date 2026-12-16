@@ -1,5 +1,6 @@
 extends VBoxContainer
 
+const Tools := preload("res://city/ui/tool_sprites.gd")
 const Inventory := preload("res://city/ui/inventory.gd")
 const Stock := preload("res://city/civic/black_market_stock.gd")
 const Sprites := preload("res://city/ui/item_sprites.gd")
@@ -202,6 +203,8 @@ func _fill(rows: VBoxContainer, contents: Dictionary, side: int, staged: bool) -
 		paired.append_array(names)
 		names = paired
 	for item: String in names:
+		if item in Tools.START_TOOLS:
+			continue
 		var count := int(contents[item]) - int(offset.get(item, 0))
 		if count <= 0:
 			continue

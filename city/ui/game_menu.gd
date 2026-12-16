@@ -23,7 +23,7 @@ const FIELD_GUIDE := [
 	["DAYLIGHT", "Press Y at a courier board. Keep making deliveries to earn a route bonus. At a tram stop, T opens Line 3 tickets for 5 KM. F calls or boards a tram. H gets you off."],
 	["MIST", "Open the map with M and find the numbered heist pin. At its entrance, press B to scout it. That lock opens 30% faster tonight. You can still finish a delivery already in hand."],
 	["NIGHT", "Equip your lockpick and hold P at the entrance. C toggles sneak, G throws a pebble, and K cuts a nearby street lamp. Watch the guards’ beams and the alert meter. Tonight’s haul only counts toward your record if you make it to dawn. The red market pin leads to a fence. Drag items across the counter and confirm Buy or Sell. Killing NPCs brings armed police. Surrender by letting an officer reach you. Thieves roam the blue and burgundy supporter districts day and night."],
-	["MOVEMENT & TOOLS", "WASD moves, Shift runs, and Space jumps, and V swims upward. Press I for your backpack. Assign tools to 1–3. L toggles an equipped flashlight. Right-click throws or releases the hook. Hold R to reel in, Z to climb the rope, and Alt during a long fall to glide. Press Q near a wall to stick, wait half a second, then jump and press Q to grab again. Weapons use left-click to fire and X to reload with matching ammo."],
+	["MOVEMENT & TOOLS", "WASD moves, Shift runs, and Space jumps, and V swims upward. Press I for your backpack. Assign backpack items to 1–3. Use 4 for the flashlight, 5 for the grapple, and 6 for the lockpick. L toggles the equipped flashlight. Right-click throws or releases the hook. Hold R to reel in, Z to climb the rope, and Alt during a long fall to glide. Press Q near a wall to stick, wait half a second, then jump and press Q to grab again. Weapons use left-click to fire and X to reload with matching ammo."],
 ]
 
 enum Screen { PLAY, TITLE, PAUSE, SETTINGS, MAP, INVENTORY, SHOP, TICKETS, SAVES, CAUGHT, CUSTODY, GUIDE, BLACK_MARKET }
@@ -361,8 +361,8 @@ func _apply_hud_sizes() -> void:
 	attribution.offset_top = -24.0 - 10.0 * hud_scale
 	attribution.offset_bottom = -10.0 * hud_scale
 	hotbar.scale = Vector2.ONE * hud_scale
-	hotbar.pivot_offset = Vector2(74, 45)
-	hotbar.offset_top = -45.0 - 35.0 * hud_scale
+	hotbar.pivot_offset = Vector2(74, 90)
+	hotbar.offset_top = -90.0 - 35.0 * hud_scale
 	hotbar.offset_bottom = -35.0 * hud_scale
 	panel_layout.add_theme_constant_override("margin_left", roundi(clampf(viewport_size.x * .075, 18, 138)))
 	var vertical_inset := roundi(clampf(viewport_size.y * .032, 10, 26))
@@ -414,8 +414,7 @@ func _size_title_wordmark(viewport_size: Vector2) -> void:
 
 
 func _update_hotbar() -> void:
-	var assigned := inventory.slots[0] != "" or inventory.slots[1] != "" or inventory.slots[2] != ""
-	hotbar.visible = screen == Screen.SETTINGS or (screen == Screen.PLAY and assigned)
+	hotbar.visible = screen in [Screen.SETTINGS, Screen.PLAY]
 
 
 func _build_travel_panel() -> void:
