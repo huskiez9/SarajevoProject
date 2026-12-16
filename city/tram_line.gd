@@ -259,10 +259,10 @@ func ride_heading(car: int) -> float:
 func ride_status(car: int) -> String:
 	var stop := docked_at[car]
 	if stop >= 0:
-		return "Line 3 · %s    Space  Hop off" % stops[stop].name
+		return "Line 3 · %s    H  Hop off" % stops[stop].name
 	if stops.is_empty():
-		return "Line 3    Space  Hop off"
-	return "Line 3 · Next stop %s    Space  Hop off" % stops[next_stop[car]].name
+		return "Line 3    H  Hop off"
+	return "Line 3 · Next stop %s    H  Hop off" % stops[next_stop[car]].name
 
 func safe_exit(car: int, player: CharacterBody3D) -> Dictionary:
 	var train := trains[car]

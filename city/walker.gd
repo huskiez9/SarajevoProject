@@ -133,7 +133,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			request_board = true
 			get_viewport().set_input_as_handled()
 			return
-		if event.physical_keycode == KEY_SPACE and tram_car >= 0:
+		if event.physical_keycode == KEY_H and tram_car >= 0:
 			request_exit = true
 			get_viewport().set_input_as_handled()
 			return
@@ -204,7 +204,7 @@ func _physics_process(delta: float) -> void:
 		if not water.is_empty():
 			air_peak = global_position.y
 			carries_swing_momentum = false
-			var paddle := Input.is_physical_key_pressed(KEY_SPACE)
+			var paddle := Input.is_physical_key_pressed(KEY_V)
 			river_motion.advance(self, water, direction, delta, paddle)
 			if paddle and is_on_wall() and not direction.is_zero_approx():
 				_climb_bank(water.height, direction)
@@ -232,7 +232,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		air_peak = maxf(air_peak, global_position.y)
 	if not was_grounded and velocity.y < -1.0 and air_peak - global_position.y > 1.8 \
-			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_physical_key_pressed(KEY_SHIFT) \
+			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_physical_key_pressed(KEY_ALT) \
 			and (not is_instance_valid(gear) or (not gear.indoor and not gear.can_swing())):
 		_glide(direction, delta)
 		return
@@ -479,7 +479,7 @@ func _movement_input() -> Vector3:
 func _fly(delta: float) -> void:
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
-	var rise := float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
+	var rise := float(Input.is_physical_key_pressed(KEY_PAGEUP)) - float(Input.is_physical_key_pressed(KEY_PAGEDOWN))
 	var direction := eyes.global_basis * _movement_input() + Vector3.UP * rise
 	var speed := FAST_FLY_SPEED if Input.is_physical_key_pressed(KEY_SHIFT) else FLY_SPEED
 	global_position += direction.normalized() * speed * delta

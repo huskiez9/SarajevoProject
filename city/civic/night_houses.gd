@@ -267,7 +267,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		_update_patrols(delta)
 		if not caught:
-			_update_street(down, delta, pressed)
+			_update_street(Input.is_physical_key_pressed(KEY_P), delta, pressed)
 	if scout_requested and scout_at >= 0:
 		var key := _scout_key(_job_index(scout_at))
 		if not inventory.claimed.has(key):
@@ -443,7 +443,7 @@ func _pick_lock(down: bool, delta: float, duration: float, location: String) -> 
 		return false
 	if inventory.items.has(Stock.PICKS):
 		duration *= MarketUpgrades.QUICK_LOCK_SCALE
-	prompt = "Hold E  Pick lock · " + location
+	prompt = "Hold P  Pick lock · " + location
 	if not down:
 		return false
 	held_time += delta

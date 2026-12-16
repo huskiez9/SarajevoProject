@@ -20,10 +20,10 @@ const SIGNAL := MenuArt.BRASS
 const FRAME := MenuArt.INK
 const FARE := 5
 const FIELD_GUIDE := [
-	["DAYLIGHT", "Press Y at a courier board. Keep making deliveries to earn a route bonus. At a tram stop, T opens Line 3 tickets for 5 KM. F boards a stopped tram and Space gets you off."],
+	["DAYLIGHT", "Press Y at a courier board. Keep making deliveries to earn a route bonus. At a tram stop, T opens Line 3 tickets for 5 KM. F calls or boards a tram. H gets you off."],
 	["MIST", "Open the map with M and find the numbered heist pin. At its entrance, press B to scout it. That lock opens 30% faster tonight. You can still finish a delivery already in hand."],
-	["NIGHT", "Equip your lockpick and hold E at the entrance. C toggles sneak, G throws a pebble, and R cuts a nearby street lamp when you have no rope out. Watch the guards’ beams and the alert meter. Tonight’s haul only counts toward your record if you make it to dawn. The red market pin leads to a fence. Drag items across the counter and confirm Buy or Sell. Killing NPCs brings armed police. Surrender by letting an officer reach you. Thieves roam the blue and burgundy supporter districts day and night."],
-	["MOVEMENT & TOOLS", "WASD moves, Shift runs, and Space jumps or swims. Press I for your backpack. Assign tools to 1–3 and click to use them. Hold R to reel toward an attached hook. Hold Space to climb if the hook is directly overhead. Hold Shift during a long fall to glide. Press Q near a wall to stick, wait half a second, then jump and press Q to grab again. Weapons use Click to fire and R to reload with matching ammo."],
+	["NIGHT", "Equip your lockpick and hold P at the entrance. C toggles sneak, G throws a pebble, and K cuts a nearby street lamp. Watch the guards’ beams and the alert meter. Tonight’s haul only counts toward your record if you make it to dawn. The red market pin leads to a fence. Drag items across the counter and confirm Buy or Sell. Killing NPCs brings armed police. Surrender by letting an officer reach you. Thieves roam the blue and burgundy supporter districts day and night."],
+	["MOVEMENT & TOOLS", "WASD moves, Shift runs, and Space jumps, and V swims upward. Press I for your backpack. Assign tools to 1–3. L toggles an equipped flashlight. Right-click throws or releases the hook. Hold R to reel in, Z to climb the rope, and Alt during a long fall to glide. Press Q near a wall to stick, wait half a second, then jump and press Q to grab again. Weapons use left-click to fire and X to reload with matching ammo."],
 ]
 
 enum Screen { PLAY, TITLE, PAUSE, SETTINGS, MAP, INVENTORY, SHOP, TICKETS, SAVES, CAUGHT, CUSTODY, GUIDE, BLACK_MARKET }
@@ -144,7 +144,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if screen == Screen.CUSTODY:
-		if key == KEY_SPACE or key == KEY_ENTER:
+		if key == KEY_ENTER:
 			_request_custody_release()
 		get_viewport().set_input_as_handled()
 		return
@@ -162,8 +162,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif key == KEY_E and screen == Screen.PLAY and market.active >= 0 and not houses.blocks_market():
 		shop_stall = market.active
 		_navigate(Screen.SHOP)
-	elif key == KEY_E and screen == Screen.SHOP:
-		_navigate(Screen.PLAY)
 	elif key >= KEY_1 and key <= KEY_3 and screen in [Screen.SHOP, Screen.INVENTORY]:
 		if screen == Screen.SHOP:
 			inventory_panel.buy_product(key - KEY_1)
@@ -283,7 +281,7 @@ func _finish_custody() -> void:
 			else "Released at Policijska stanica Centar · Cash confiscated"
 		context.show_notice(message, 6.0)
 	else:
-		custody_status.text = "Release could not be saved. Press Space to retry."
+		custody_status.text = "Release could not be saved. Press Enter to retry."
 
 
 func _update_custody_clock() -> void:
@@ -609,7 +607,7 @@ func _build_screen() -> void:
 		custody_clock.add_theme_color_override("font_color", MenuArt.BRASS)
 		content.add_child(custody_clock)
 		_update_custody_clock()
-		_button("Space  ·  Serve sentence now", _request_custody_release).grab_focus()
+		_button("Enter  ·  Serve sentence now", _request_custody_release).grab_focus()
 		custody_status = Label.new()
 		custody_status.text = "Cash confiscated on release"
 		content.add_child(custody_status)

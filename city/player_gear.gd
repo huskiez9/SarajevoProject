@@ -104,15 +104,14 @@ func _update_lamp() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
-		return
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
-	if Stock.is_lamp(item):
+	if event is InputEventKey and event.physical_keycode == KEY_L and event.pressed and not event.echo and Stock.is_lamp(item):
 		lamp_on = not lamp_on
 		_update_lamp()
 		appearance_changed.emit()
-	elif Stock.is_hook(item) and not indoor and not player.flying and player.tram_car < 0:
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed \
+			and Stock.is_hook(item) and not indoor and not player.flying and player.tram_car < 0:
 		pending = true
 	else:
 		return
@@ -289,8 +288,8 @@ func can_grab() -> bool:
 
 
 func climb(delta: float) -> bool:
-	if (Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or not Input.is_physical_key_pressed(KEY_SPACE)
-			or Input.is_physical_key_pressed(KEY_SHIFT) or not _can_climb()):
+	if (Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or not Input.is_physical_key_pressed(KEY_Z)
+			or not _can_climb()):
 		climbing = false
 		overhead_climbing = false
 		return false
@@ -352,11 +351,11 @@ func _try_mantle() -> void:
 
 func prompt() -> String:
 	if overhead_climbing or _anchor_overhead():
-		return "Space  Climb   ·   Hold R  Reel in   ·   Click  Release"
+		return "Z  Climb   ·   Hold R  Reel in   ·   Right click  Release"
 	if can_grab():
-		return "Space + W/S  Climb   ·   Hold R  Reel in"
+		return "Z + W/S  Climb   ·   Hold R  Reel in"
 	if Stock.is_hook(item) and not indoor and not player.flying:
-		return "Hold R  Reel in   ·   WASD  Steer   ·   Click  Release" if can_swing() else ("Click  Cancel throw" if is_deployed() else "Click  Throw hook")
+		return "Hold R  Reel in   ·   WASD  Steer   ·   Right click  Release" if can_swing() else ("Right click  Cancel throw" if is_deployed() else "Right click  Throw hook")
 	if Stock.is_lamp(item):
-		return "Click  Flashlight off" if lamp_on else "Click  Flashlight on"
+		return "L  Flashlight off" if lamp_on else "L  Flashlight on"
 	return ""

@@ -74,7 +74,7 @@ func set_active(value: bool) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not active or kind.is_empty() or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_X:
 		wants_reload = true
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		requested = true
@@ -311,4 +311,4 @@ func prompt() -> String:
 	var loaded := mini(magazines[kind], total)
 	if total <= 0:
 		return "No ammunition"
-	return "R  Reload · %d reserve" % total if loaded == 0 else "%d loaded · %d reserve" % [loaded, total - loaded]
+	return "X  Reload · %d reserve" % total if loaded == 0 else "%d loaded · %d reserve" % [loaded, total - loaded]
